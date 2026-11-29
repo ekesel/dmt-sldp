@@ -15,9 +15,12 @@ def notify_on_post_creation(sender, instance, created, **kwargs):
     if not created:
         return  
 
-    # Get all tenant users except the author
+    # Get all active tenant users except the author. No tenant on the author = no audience
+    # (filtering tenant=None would reach every tenant-less user, e.g. platform admins).
+    if not instance.author.tenant_id:
+        return
     recipients = User.objects.filter(
-        tenant=instance.author.tenant
+        tenant=instance.author.tenant, is_active=True
     ).exclude(id=instance.author.id)
 
     # Create a Notification for each recipient.
