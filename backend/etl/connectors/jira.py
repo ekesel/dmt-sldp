@@ -80,12 +80,11 @@ class JiraConnector(BaseConnector):
         Fetch issues from Jira using JQL and sync to WorkItem model.
         """
         from django.db.models.signals import post_save
-        from data.signals import work_item_telemetry_signal, notify_compliance_issue
+        from data.signals import work_item_telemetry_signal
         from data.models import WorkItem
         
         # Disconnect signals to speed up bulk database inserts and prevent flooding
         post_save.disconnect(work_item_telemetry_signal, sender=WorkItem)
-        post_save.disconnect(notify_compliance_issue, sender=WorkItem)
         
         try:
             headers = self._get_auth_header()
@@ -237,12 +236,12 @@ class JiraConnector(BaseConnector):
     
             # 3. Post-sync: Infer assignees from PRs for unassigned work items
             self._infer_unassigned_assignees(source_id)
+            self._notify_compliance(source_id)
     
             report(100, f"Sync complete. Processed {item_count} items.")
             return {'item_count': item_count}
         finally:
             post_save.connect(work_item_telemetry_signal, sender=WorkItem)
-            post_save.connect(notify_compliance_issue, sender=WorkItem)
 
     def _post_sync_linking(self, source_id: int):
         """
@@ -270,11 +269,12 @@ class JiraConnector(BaseConnector):
                         item.parent = parent_obj
                         item.save()
 
-        # Clear compliance/violations from subtasks (compliance rules only apply to root-level parent stories)
+        # Clear compliance/violations from subtasks (compliance rules only apply to root-level parent stories).
+        # Stories under an epic are roots too; wiping them re-opened their violation episode every sync.
         WorkItem.objects.filter(
             source_config_id=source_id,
             parent__isnull=False,
-        ).update(
+        ).exclude(parent__item_type__in=['epic', 'feature', 'portfolio']).update(
             dmt_compliant=True,
             compliance_failures=[],
             had_violations=False,
@@ -547,7 +547,10 @@ class JiraConnector(BaseConnector):
 
         # Run non-blocking compliance check
         threshold = self.config.get('coverage_threshold', 80.0)
-        is_compliant, compliance_failures = ComplianceEngine.check_compliance(work_item_data, coverage_threshold=threshold)
+        # Sub-tasks are exempt; their parent link is only resolved after the sync, so flag them here.
+        is_subtask = bool(fields.get('issuetype', {}).get('subtask'))
+        is_compliant, compliance_failures = ComplianceEngine.check_compliance(
+            {**work_item_data, 'parent': is_subtask}, coverage_threshold=threshold)
         work_item_data['dmt_compliant'] = is_compliant
         work_item_data['compliance_failures'] = compliance_failures
 

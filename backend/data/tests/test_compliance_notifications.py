@@ -1,0 +1,141 @@
+from datetime import timedelta
+
+from django.db.models.signals import post_save
+from django.utils import timezone
+from django_tenants.test.cases import TenantTestCase
+
+
+class ComplianceNotificationTest(TenantTestCase):
+    """One alert per violation episode + failure set, only for rows the Compliance screen lists."""
+
+    def setUp(self):
+        from configuration.models import Project, SourceConfiguration
+        from data.models import AIInsight, Sprint, WorkItem
+        from data.signals import ai_insight_telemetry_signal, work_item_telemetry_signal
+        from users.models import User
+
+        post_save.disconnect(work_item_telemetry_signal, sender=WorkItem)
+        post_save.disconnect(ai_insight_telemetry_signal, sender=AIInsight)
+        super().setUp()
+        self.user = User.objects.create_user(username='dev', email='dev@x.test', password='p')
+        project = Project.objects.create(tenant=self.tenant, name='P', key='P')
+        self.src = SourceConfiguration.objects.create(project=project, source_type='jira', name='J', base_url='https://j.test')
+        now = timezone.now()
+        self.sprint = Sprint.objects.create(external_id='S', source_config_id=self.src.id, name='S', end_date=now)
+        self.old_sprint = Sprint.objects.create(external_id='O', source_config_id=self.src.id, name='O',
+                                                end_date=now - timedelta(days=60))
+
+    def item(self, ext, failures, sprint=None, **kw):
+        from data.models import WorkItem
+        now = timezone.now()
+        defaults = dict(source_config_id=self.src.id, sprint=sprint or self.sprint, title=ext, item_type='story',
+                        status='x', status_category='done', created_at=now, updated_at=now,
+                        resolved_assignee=self.user, dmt_compliant=not failures, compliance_failures=failures,
+                        violation_history=[{'failures': failures, 'detected_at': now.isoformat(), 'cleared_at': None}])
+        defaults.update(kw)
+        return WorkItem.objects.create(external_id=ext, **defaults)
+
+    def notify(self):
+        from data.compliance_notifications import notify_compliance_failures
+        return notify_compliance_failures(self.src.id)
+
+    def test_episode_dedupe_and_scope(self):
+        from data.models import WorkItem
+        from notifications.models import Notification
+
+        story = self.item('S-1', ['missing_pr_link'])
+        self.item('B-1', ['missing_pr_link'], item_type='bug')
+        self.item('T-1', ['missing_pr_link'], parent=story)          # sub-task
+        self.item('OLD-1', ['missing_pr_link'], sprint=self.old_sprint)
+
+        self.assertEqual(self.notify(), 1)
+        n = Notification.objects.get()
+        self.assertEqual((n.data['work_item_id'], n.data['severity'], n.data['failures']), (story.id, 'critical', ['missing_pr_link']))
+        self.assertIn('Missing PR Link', n.message)
+        self.assertEqual(self.notify(), 0)                            # same episode, same flags
+
+        WorkItem.objects.filter(pk=story.pk).update(compliance_failures=['missing_pr_link', 'unit_testing_not_done'])
+        self.assertEqual(self.notify(), 1)                            # flags changed
+
+        later = (timezone.now() + timedelta(minutes=1)).isoformat()
+        WorkItem.objects.filter(pk=story.pk).update(violation_history=[
+            {'failures': ['missing_pr_link'], 'detected_at': '2020-01-01T00:00:00+00:00', 'cleared_at': '2020-01-02T00:00:00+00:00'},
+            {'failures': ['missing_pr_link', 'unit_testing_not_done'], 'detected_at': later, 'cleared_at': None}])
+        self.assertEqual(self.notify(), 1)                            # regressed after a fix
+
+    def test_legacy_alert_covers_its_episode(self):
+        from notifications.models import Notification
+        story = self.item('S-2', ['missing_ac_quality'])
+        Notification.objects.create(tenant=self.tenant, user=self.user, notification_type='compliance_failure',
+                                    message='old', data={'work_item_id': story.id})
+        self.assertEqual(self.notify(), 0)
+
+    def test_story_under_epic_alerts_once_across_syncs(self):
+        """Post-sync linking must not wipe a story under an epic, or every sync re-opens its episode."""
+        from data.models import WorkItem
+        from etl.connectors.clickup import ClickupConnector
+        from etl.connectors.jira import JiraConnector
+        from notifications.models import Notification
+
+        epic = self.item('E-1', [], item_type='epic', dmt_compliant=True)
+        story = self.item('S-3', ['missing_pr_link'], parent=epic, status='done',
+                          ac_quality='complete', unit_testing_status='done', reviewer_dmt_signoff=True)
+        for connector in (JiraConnector({'api_key': 'x'}), ClickupConnector({'api_key': 'x'})):
+            for _ in range(2):
+                connector._post_sync_linking(self.src.id)
+                connector._recompute_root_compliance(self.src.id)
+                self.notify()
+        story.refresh_from_db()
+        self.assertEqual(len(story.violation_history), 1)
+        self.assertEqual(Notification.objects.filter(data__work_item_id=story.id).count(), 1)
+
+    def test_all_contributors_notified_qa_without_code_flags(self):
+        from notifications.models import Notification
+        from users.models import RoleTable, User
+
+        dev = User.objects.create_user(username='d2', email='d2@x.test', password='p', tenant=self.tenant)
+        qa = User.objects.create_user(username='q', email='q@x.test', password='p', tenant=self.tenant,
+                                      role=RoleTable.objects.create(role_name='QA Engineer'))
+        self.item('S-4', ['missing_ac_quality', 'missing_pr_link'], resolved_assignee=None,
+                  assignee_contributions=[{'email': 'D2@x.test'}, {'email': 'q@x.test'}])
+        self.assertEqual(self.notify(), 2)
+        self.assertEqual(Notification.objects.get(user=dev).data['failures'], ['missing_ac_quality', 'missing_pr_link'])
+        self.assertEqual(Notification.objects.get(user=qa).data['failures'], ['missing_ac_quality'])
+
+    def test_stale_alerts_marked_read(self):
+        from data.models import WorkItem
+        from notifications.models import Notification
+
+        story = self.item('S-5', ['missing_pr_link'])
+        self.notify()
+        WorkItem.objects.filter(pk=story.pk).update(compliance_failures=['missing_ac_quality', 'missing_pr_link'])
+        self.notify()
+        old, new = Notification.objects.order_by('id')
+        self.assertEqual((old.is_read, new.is_read), (True, False))   # superseded
+
+        WorkItem.objects.filter(pk=story.pk).update(dmt_compliant=True, compliance_failures=[])
+        self.notify()
+        new.refresh_from_db()
+        self.assertTrue(new.is_read)                                    # fixed
+
+    def test_moving_to_done_re_alerts_as_critical(self):
+        from data.models import WorkItem
+        from notifications.models import Notification
+        story = self.item('S-7', ['missing_ac_quality'], status_category='in_progress')
+        self.assertEqual(self.notify(), 1)
+        WorkItem.objects.filter(pk=story.pk).update(status_category='done')
+        self.assertEqual(self.notify(), 1)
+        self.assertEqual(Notification.objects.latest('id').data['severity'], 'critical')
+
+    def test_bubbling_keeps_story_pr_links(self):
+        from etl.connectors.clickup import ClickupConnector
+        story = self.item('S-6', [], pr_links=['https://git/pr/1'])
+        ClickupConnector({'api_key': 'x'})._apply_to_item(story, [], {'pr_links': ['https://git/pr/2']}, 'subtask')
+        self.assertEqual(story.pr_links, ['https://git/pr/1', 'https://git/pr/2'])
+
+    def test_engine_story_types_and_subtasks(self):
+        from etl.transformers import ComplianceEngine
+        base = {'status': 'done', 'status_category': 'done', 'ac_quality': 'complete', 'unit_testing_status': 'done'}
+        _, failures = ComplianceEngine.check_compliance({**base, 'item_type': 'User Story'})
+        self.assertEqual(set(failures), {'missing_pr_link', 'missing_dmt_signoff'})
+        self.assertEqual(ComplianceEngine.check_compliance({**base, 'item_type': 'sub-task', 'parent': True}), (True, []))
