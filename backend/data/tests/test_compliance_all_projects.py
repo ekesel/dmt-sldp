@@ -144,6 +144,13 @@ class ComplianceAllProjectsTest(TenantTestCase):
         self.assertEqual(flag['responsible_name'], 'BE Lead, FE Lead')
         self.assertEqual(flag['assignee_names'], ['BE', 'FE'])
 
+        # No org-chart lead for anyone -> ticket's Tech Lead field, but never a QA person (name or email).
+        WorkItem.objects.filter(external_id='a-bad').update(
+            assignee_email='stranger@x.test', assignee_contributions=[], tech_lead_name='qa  lead', tech_lead_email='')
+        flag = next(f for f in self.get(ComplianceFlagListView, {'project_id': self.p1.id})['data']
+                    if f['work_item_title'] == 'a-bad' and not f['fixed_later'])
+        self.assertIsNone(flag['responsible_name'])
+
     def test_work_item_id_does_not_trap_list_on_one_item(self):
         # A notification link keeps work_item_id in the URL; the list must stay the full view.
         from data.models import WorkItem

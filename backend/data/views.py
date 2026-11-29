@@ -1196,6 +1196,17 @@ class ComplianceFlagListView(APIView):
                     node = users_by_id.get(node.parent_id)
             return ', '.join(leads) or None
 
+        qa_names = {' '.join(u.get_full_name().split()).casefold() for u in users_by_id.values()
+                    if u.get_full_name() and u.email and u.email.lower() in qa_emails}
+
+        def ticket_tech_lead(work_item):
+            """Fallback: the ticket's own Tech Lead field, unless that person is QA (matched by email or name)."""
+            email = (work_item.tech_lead_email or '').strip().lower()
+            name = ' '.join((work_item.tech_lead_name or '').split())
+            if (email and email in qa_emails) or (name and name.casefold() in qa_names):
+                return None
+            return name or email or None
+
         def get_assignee_names(work_item, code_level=False):
             def keep(email):
                 return not (code_level and email and email.strip().lower() in qa_emails)
@@ -1222,7 +1233,7 @@ class ComplianceFlagListView(APIView):
                     responsible_name = item.pm_name or item.pm_email or None
                 elif failure in _TECH_VIOLATIONS:
                     responsible_role = 'Tech Lead'
-                    responsible_name = org_chart_tech_lead(item) or item.tech_lead_name or item.tech_lead_email or None
+                    responsible_name = org_chart_tech_lead(item) or ticket_tech_lead(item)
                 else:
                     responsible_role = None
                     responsible_name = None
@@ -1269,7 +1280,7 @@ class ComplianceFlagListView(APIView):
                     responsible_name = item.pm_name or item.pm_email or None
                 elif failure in _TECH_VIOLATIONS:
                     responsible_role = 'Tech Lead'
-                    responsible_name = org_chart_tech_lead(item) or item.tech_lead_name or item.tech_lead_email or None
+                    responsible_name = org_chart_tech_lead(item) or ticket_tech_lead(item)
                 else:
                     responsible_role = None
                     responsible_name = None
