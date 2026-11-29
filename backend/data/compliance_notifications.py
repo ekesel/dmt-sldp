@@ -48,9 +48,10 @@ def _recipients(tenant):
     for uid, email in users.values_list('id', 'email'):
         for e in {email.lower(), (resolver.resolve(email.lower()) or '').lower()} - {''}:
             by_email.setdefault(e, uid)
-    qa_ids = set(users.filter(
-        Q(role__role_category='QA') | Q(role__role_name__icontains='tester') | Q(role__role_name__icontains='qa')
-    ).values_list('id', flat=True))
+    # Same QA rule as the Compliance screen: role name/category or org-chart title mentions QA/test/quality.
+    qa_ids = {u.id for u in users.select_related('role')
+              if any(k in ' '.join(filter(None, [u.role.role_name if u.role else '', u.role.role_category if u.role else '',
+                                                 u.custom_title])).lower() for k in ('qa', 'test', 'quality'))}
 
     def lookup(email):
         email = (email or '').strip().lower()
