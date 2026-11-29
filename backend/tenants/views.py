@@ -123,6 +123,8 @@ class TenantViewSet(viewsets.ModelViewSet):
                 for admin in admins:
                     Notification.objects.create(
                         user=admin,
+                        tenant=tenant,
+                        title="Retention Policy Updated",
                         message=f"Retention policy updated for tenant {tenant.name}.",
                         notification_type='info'
                     )
@@ -155,6 +157,8 @@ class TenantViewSet(viewsets.ModelViewSet):
         from notifications.models import Notification
         Notification.objects.create(
             user=request.user,
+            tenant=tenant,
+            title="Data Archival Started",
             message=f"Data archival process started for {tenant.name}.",
             notification_type='success'
         )
@@ -370,6 +374,7 @@ class ServiceRestartView(APIView):
             from notifications.models import Notification
             Notification.objects.create(
                 user=request.user,
+                title="Service Restart Initiated",
                 message=f"Service restart initiated for: {service_name}",
                 notification_type='warning'
             )

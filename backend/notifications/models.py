@@ -16,6 +16,9 @@ class Notification(models.Model):
     TYPE_PASSWORD_RESET = 'password_reset'
     TYPE_QUCIK_UPDATE = 'qucik_update'
 
+    # Types a user may send by hand (send / send-bulk); these make up quick-update chats.
+    MANUAL_TYPES = (TYPE_QUCIK_UPDATE, TYPE_INFO, TYPE_SUCCESS, TYPE_WARNING, TYPE_ERROR)
+
     TYPE_CHOICES = [
         (TYPE_INFO, 'Info'),
         (TYPE_SUCCESS, 'Success'),
@@ -49,32 +52,41 @@ class Notification(models.Model):
     def __str__(self):
         return f"{self.user.username} - {self.notification_type} - {self.message[:20]}..."
 
+import logging
+
+from django.db import transaction
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 
+logger = logging.getLogger(__name__)
+
+
 @receiver(post_save, sender=Notification)
 def broadcast_notification(sender, instance, created, **kwargs):
-    print(f"DEBUG: Signal received for Notification {instance.id}, Created: {created}")
-    if created:
-        channel_layer = get_channel_layer()
-        group_name = f'user_{instance.user.id}'
-        print(f"DEBUG: Sending notification to group: {group_name}")
-        
-        async_to_sync(channel_layer.group_send)(
-            group_name,
-            {
-                'type': 'notification_message',
-                'data': {
-                    'id': instance.id,
-                    'title': instance.title,
-                    'message': instance.message,
-                    'notification_type': instance.notification_type,
-                    'is_read': instance.is_read,
-                    'data': instance.data,
-                    'created_at': instance.created_at.isoformat(),
-                }
-            }
-        )
-        print(f"DEBUG: Notification sent to channel layer for user {instance.user.id}")
+    """Push a new notification to the user's socket after commit. The row is the source of truth, so a
+    channel-layer outage is logged instead of failing the request or the sync that created it."""
+    if not created:
+        return
+    payload = {
+        'type': 'notification_message',
+        'data': {
+            'id': instance.id,
+            'title': instance.title,
+            'message': instance.message,
+            'notification_type': instance.notification_type,
+            'is_read': instance.is_read,
+            'data': instance.data,
+            'created_at': instance.created_at.isoformat(),
+        }
+    }
+    group_name = f'user_{instance.user_id}'
+
+    def send():
+        try:
+            async_to_sync(get_channel_layer().group_send)(group_name, payload)
+        except Exception:
+            logger.exception("Notification %s broadcast to %s failed", instance.id, group_name)
+
+    transaction.on_commit(send)

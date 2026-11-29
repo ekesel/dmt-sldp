@@ -207,6 +207,7 @@ class AzureDevOpsConnector(BaseConnector):
 
         # 6. Post-sync: Infer assignees from PRs for unassigned work items
         self._infer_unassigned_assignees(source_id)
+        self._notify_compliance(source_id)
 
         return {'item_count': item_count}
 
@@ -697,7 +698,9 @@ class AzureDevOpsConnector(BaseConnector):
 
         # Compliance
         threshold = self.config.get('coverage_threshold', 80.0)
-        is_compliant, compliance_failures = ComplianceEngine.check_compliance(work_item_data, coverage_threshold=threshold)
+        # Leaf tasks are exempt (cleared post-sync too); skip them here so they never flag.
+        is_compliant, compliance_failures = ComplianceEngine.check_compliance(
+            {**work_item_data, 'parent': item_type in self._compliance_exempt_types}, coverage_threshold=threshold)
         work_item_data['dmt_compliant'] = is_compliant
         work_item_data['compliance_failures'] = compliance_failures
 

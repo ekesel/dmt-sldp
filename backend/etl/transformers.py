@@ -101,6 +101,9 @@ class ComplianceEngine:
         'done', 'complete', 'closed', 'resolved', 'verified', 'completed', 'verified - dev',
     ])
 
+    # Story-like types per source (ADO Agile/Scrum/CMMI names); PR-link + sign-off apply to these and bugs.
+    _STORY_TYPES: frozenset = frozenset(['story', 'user story', 'product backlog item', 'requirement'])
+
     @staticmethod
     def check_compliance(work_item_data: Dict[str, Any], coverage_threshold: float = 80.0) -> tuple[bool, List[str]]:
         # Sub-tasks are exempt — DMT tracked at parent level only
@@ -123,7 +126,9 @@ class ComplianceEngine:
         is_todo = status_category == 'todo' and not is_advanced
 
         failures = []
-        item_type = (work_item_data.get('item_type') or '').lower()
+        item_type = (work_item_data.get('item_type') or '').lower().strip()
+        if item_type in ComplianceEngine._STORY_TYPES:
+            item_type = 'story'
         unit_testing_status = work_item_data.get('unit_testing_status')
         has_exception = unit_testing_status == 'exception_approved'
 

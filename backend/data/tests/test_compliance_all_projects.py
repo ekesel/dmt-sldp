@@ -115,6 +115,35 @@ class ComplianceAllProjectsTest(TenantTestCase):
         self.assertEqual(by_item[('b-bad', 'missing_pr_link')], 'Generic Lead')
 
 
+    def test_tech_lead_per_contributor_and_qa_leads_skipped(self):
+        """Backend + frontend story shows both TLs; a "Team Lead" titled QA Lead is never the Tech Lead,
+        and a dev whose title says QA is treated as a tester."""
+        from data.models import WorkItem
+        from data.views import ComplianceFlagListView
+        from users.models import RoleTable, User
+
+        lead_role = RoleTable.objects.create(role_name='Team Lead')
+        be_lead = User.objects.create_user(username='bel', email='bel@x.test', password='p', first_name='BE', last_name='Lead',
+                                           role=RoleTable.objects.create(role_name='Backend Tech Lead'))
+        fe_lead = User.objects.create_user(username='fel', email='fel@x.test', password='p', first_name='FE', last_name='Lead',
+                                           role=lead_role, custom_title='Frontend Lead')
+        qa_lead = User.objects.create_user(username='qal', email='qal@x.test', password='p', first_name='QA', last_name='Lead',
+                                           role=lead_role, custom_title='QA Lead', parent=be_lead)
+        dev_role = RoleTable.objects.create(role_name='Software Engineer')
+        User.objects.create_user(username='be', email='be.dev@x.test', password='p', parent=qa_lead, role=dev_role)
+        User.objects.create_user(username='fe', email='fe.dev@x.test', password='p', parent=fe_lead, role=dev_role)
+        User.objects.create_user(username='qa2', email='qa.dev@x.test', password='p', parent=qa_lead, role=dev_role,
+                                 custom_title='QA Engineer')
+        WorkItem.objects.filter(external_id='a-bad').update(
+            compliance_failures=['unit_testing_not_done'], assignee_email='fe.dev@x.test',
+            assignee_contributions=[{'name': 'QA', 'email': 'qa.dev@x.test'}, {'name': 'BE', 'email': 'be.dev@x.test'},
+                                    {'name': 'FE', 'email': 'fe.dev@x.test'}])
+
+        flag = next(f for f in self.get(ComplianceFlagListView, {'project_id': self.p1.id})['data']
+                    if f['work_item_title'] == 'a-bad' and not f['fixed_later'])
+        self.assertEqual(flag['responsible_name'], 'BE Lead, FE Lead')
+        self.assertEqual(flag['assignee_names'], ['BE', 'FE'])
+
     def test_work_item_id_does_not_trap_list_on_one_item(self):
         # A notification link keeps work_item_id in the URL; the list must stay the full view.
         from data.models import WorkItem

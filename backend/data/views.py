@@ -1156,22 +1156,28 @@ class ComplianceFlagListView(APIView):
         from data.analytics.identity_resolver import IdentityResolver
         resolver = IdentityResolver()
         resolver.load()
-        qa_emails = set()
-        for email in User.objects.filter(
-            Q(role__role_category='QA') | Q(role__role_name__icontains='tester') | Q(role__role_name__icontains='qa')
-        ).exclude(email='').values_list('email', flat=True):
-            canonical = resolver.resolve(email.lower())
-            qa_emails.update(e.lower() for e in resolver.all_aliases(canonical))
-            qa_emails.update({email.lower(), canonical.lower()})
+        # QA = role category/name OR org-chart title says QA/test/quality ("Team Lead" + title "QA Lead" is QA).
+        def is_qa(user):
+            label = ' '.join(filter(None, [user.role.role_name if user.role else '', user.role.role_category if user.role else '',
+                                           user.custom_title])).lower()
+            return any(k in label for k in ('qa', 'test', 'quality'))
 
-        # Responsible Tech Lead = first "lead" above the developer in the org chart (User.parent), so a
-        # backend dev maps to the backend TL and a frontend dev to the frontend TL. Testers are skipped.
-        # Falls back to the ticket's Tech Lead field when the org chart has no lead for them.
         users_by_id = {u.id: u for u in User.objects.select_related('role').order_by('is_active')}
         users_by_email = {u.email.lower(): u for u in users_by_id.values() if u.email}  # active wins
+        qa_emails = set()
+        for u in users_by_id.values():
+            if u.email and is_qa(u):
+                canonical = resolver.resolve(u.email.lower())
+                qa_emails.update(e.lower() for e in resolver.all_aliases(canonical))
+                qa_emails.update({u.email.lower(), canonical.lower()})
 
+        # Responsible Tech Lead = first non-QA "lead" above EACH developer on the ticket in the org chart
+        # (User.parent), so a backend + frontend story shows both the backend and the frontend TL instead of
+        # whichever contributor happened to be listed first. Testers are skipped. Falls back to the ticket's
+        # Tech Lead field when the org chart has no lead for them.
         def org_chart_tech_lead(work_item):
             emails = [c.get('email') for c in (work_item.assignee_contributions or [])] + [work_item.assignee_email]
+            leads = []
             for email in emails:
                 email = (email or '').strip().lower()
                 if not email or email in qa_emails:
@@ -1181,11 +1187,14 @@ class ComplianceFlagListView(APIView):
                 node = users_by_id.get(dev.parent_id) if dev else None
                 while node and node.id not in seen:
                     label = f"{node.role.role_name if node.role else ''} {node.custom_title or ''}".lower()
-                    if 'lead' in label and (node.email or '').lower() not in qa_emails:
-                        return node.get_full_name() or node.email
+                    if 'lead' in label and not is_qa(node):
+                        name = node.get_full_name() or node.email
+                        if name not in leads:
+                            leads.append(name)
+                        break
                     seen.add(node.id)
                     node = users_by_id.get(node.parent_id)
-            return None
+            return ', '.join(leads) or None
 
         def get_assignee_names(work_item, code_level=False):
             def keep(email):
@@ -1623,6 +1632,7 @@ class AssigneeDistributionView(APIView):
         from .analytics.workload import (
             get_workload_settings, team_workload, workload_items, co_assigned, allocation_timeline, allocation_for, sprint_day,
             member_allocations, workload_note, allocation_note, allocation_gaps, with_carried_over, workload_bucket,
+            allocation_warning,
         )
         workload_settings = get_workload_settings()
         window = workload_settings['sprint_window']
@@ -1876,6 +1886,10 @@ class AssigneeDistributionView(APIView):
             unset = unset_project and use_allocation and not allocation_for(alloc_tl, r['email'], ref_day)
             r['allocation_gaps'] = gaps.get(r['email'], [])
             r['allocation_note'] = allocation_note(r['allocations'], unset_project if unset else None, r['allocation_gaps'])
+            # Missing-allocation icon: hover shows allocation_warning.
+            warning = allocation_warning(r['allocations'], unset_project if unset else None, r['allocation_gaps']) if use_allocation else None
+            r['has_allocation'] = warning is None
+            r['allocation_warning'] = warning
 
         # Sort by most total work first
         result.sort(key=lambda x: x['total'], reverse=True)

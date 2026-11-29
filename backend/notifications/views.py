@@ -1,4 +1,4 @@
-from rest_framework import viewsets, status
+from rest_framework import mixins, viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
@@ -33,7 +33,10 @@ class QuickUpdateNotificationPagination(PageNumberPagination):
             'data': data
         })
 
-class NotificationViewSet(viewsets.ModelViewSet):
+# Read, delete and the custom actions only: notifications are created server-side or via send/send-bulk,
+# never edited (a ModelViewSet let users PATCH their own type/message and 500'd on POST /notifications/).
+class NotificationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.DestroyModelMixin,
+                          viewsets.GenericViewSet):
     serializer_class = NotificationSerializer
     permission_classes = [IsAuthenticated]
 
@@ -46,7 +49,7 @@ class NotificationViewSet(viewsets.ModelViewSet):
         
         queryset = Notification.objects.filter(
             Q(user=request.user) | Q(sender=request.user),
-            notification_type__in =['qucik_update','info','warning','error']
+            notification_type__in=Notification.MANUAL_TYPES
         ).select_related('user', 'sender').order_by('-created_at')
         
         # Group by conversation partner to only show the latest message per person.
@@ -93,7 +96,7 @@ class NotificationViewSet(viewsets.ModelViewSet):
             
         queryset = Notification.objects.filter(
             Q(user=request.user, sender_id=user_id) | Q(user_id=user_id, sender=request.user),
-            notification_type='qucik_update'
+            notification_type__in=Notification.MANUAL_TYPES  # the send page uses info/success/warning/error
         ).order_by('-created_at')
         
         paginator = QuickUpdateNotificationPagination()
@@ -166,6 +169,10 @@ class NotificationViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        if n_type not in Notification.MANUAL_TYPES:
+            return Response({'error': f'notification_type must be one of {list(Notification.MANUAL_TYPES)}'},
+                            status=status.HTTP_400_BAD_REQUEST)
+
         tenant = getattr(request.user, 'tenant', None)
         sent_count = 0
         failed = []
@@ -185,7 +192,7 @@ class NotificationViewSet(viewsets.ModelViewSet):
                     notification_type=n_type
                 )
                 sent_count += 1
-            except User.DoesNotExist:
+            except (User.DoesNotExist, ValueError, TypeError):
                 failed.append({'id': rid, 'reason': 'User not found'})
 
         return Response(
@@ -217,6 +224,10 @@ class NotificationViewSet(viewsets.ModelViewSet):
                 {'error': 'recipient_id and message are required'}, 
                 status=status.HTTP_400_BAD_REQUEST
             )
+
+        if n_type not in Notification.MANUAL_TYPES:
+            return Response({'error': f'notification_type must be one of {list(Notification.MANUAL_TYPES)}'},
+                            status=status.HTTP_400_BAD_REQUEST)
             
         try:
             # Only allow sending to users in the same tenant
@@ -241,5 +252,5 @@ class NotificationViewSet(viewsets.ModelViewSet):
             
             return Response(NotificationSerializer(notification).data, status=status.HTTP_201_CREATED)
             
-        except User.DoesNotExist:
+        except (User.DoesNotExist, ValueError, TypeError):
             return Response({'error': 'Recipient not found'}, status=status.HTTP_404_NOT_FOUND)

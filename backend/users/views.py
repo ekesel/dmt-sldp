@@ -316,7 +316,17 @@ class PasswordResetRequestView(APIView):
 
         # Find admins for this user's tenant (or platform admins)
         from notifications.models import Notification
-        
+        from django.utils import timezone
+        from datetime import timedelta
+
+        # AllowAny endpoint: one open request per user per day, so repeat calls can't spam admins.
+        # Same response either way, so this leaks nothing about the account.
+        if Notification.objects.filter(
+            notification_type=Notification.TYPE_PASSWORD_RESET, is_read=False,
+            data__requested_by_user_id=user.id, created_at__gte=timezone.now() - timedelta(hours=24),
+        ).exists():
+            return Response({'message': 'If an account exists with this email, admins have been notified.'}, status=status.HTTP_200_OK)
+
         tenant = getattr(user, 'tenant', None)
         admins = User.objects.none()
         

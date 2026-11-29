@@ -244,6 +244,15 @@ class BaseConnector(ABC):
 
         self._recompute_root_compliance(source_id)
 
+    def _notify_compliance(self, source_id: int):
+        """Compliance alerts go out once per sync from final state (covers .update() paths; no per-save signal).
+        Call last, after assignee inference, so inferred assignees are alerted in the same sync."""
+        from data.compliance_notifications import notify_compliance_failures
+        try:
+            notify_compliance_failures(source_id)
+        except Exception:
+            logger.exception("Compliance notifications failed for source %s", source_id)
+
     # Item types a connector exempts from DMT even at root level (ADO clears leaf tasks).
     _compliance_exempt_types: tuple = ()
 
@@ -411,6 +420,10 @@ class BaseConnector(ABC):
                 item.assignee_name = primary['name']
                 item.inferred_assignee = True
                 changed_fields += ['assignee_email', 'assignee_name', 'inferred_assignee']
+
+        # The story's own PR links count too; sub-task links used to replace them.
+        if 'pr_links' in dmt_updates:
+            dmt_updates['pr_links'] = list(dict.fromkeys([*(item.pr_links or []), *dmt_updates['pr_links']]))
 
         dmt_changed = False
         for field, value in dmt_updates.items():

@@ -224,6 +224,7 @@ class ClickupConnector(BaseConnector):
 
         # 8. Post-Sync: Infer assignees from PRs for unassigned work items
         self._infer_unassigned_assignees(source_id)
+        self._notify_compliance(source_id)
 
         report(100, f"Sync complete. Processed {item_count} items.")
         return {'item_count': item_count}
@@ -263,7 +264,7 @@ class ClickupConnector(BaseConnector):
         WorkItem.objects.filter(
             source_config_id=source_id,
             parent__isnull=False,
-        ).update(dmt_compliant=True, compliance_failures=[], had_violations=False, violation_history=[])
+        ).exclude(parent__item_type__in=['epic', 'feature', 'portfolio']).update(dmt_compliant=True, compliance_failures=[], had_violations=False, violation_history=[])
 
         # Avoid artificial rollup of story points to parents, as this leads to
         # double-counting during metric aggregations!
