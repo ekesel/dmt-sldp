@@ -1171,7 +1171,7 @@ class ComplianceFlagListView(APIView):
                 qa_emails.update(e.lower() for e in resolver.all_aliases(canonical))
                 qa_emails.update({u.email.lower(), canonical.lower()})
 
-        # Responsible Tech Lead = first non-QA "lead" above EACH developer on the ticket in the org chart
+        # Responsible Tech Lead = first non-QA "lead" at or above EACH developer on the ticket in the org chart
         # (User.parent), so a backend + frontend story shows both the backend and the frontend TL instead of
         # whichever contributor happened to be listed first. Testers are skipped. Falls back to the ticket's
         # Tech Lead field when the org chart has no lead for them.
@@ -1184,7 +1184,7 @@ class ComplianceFlagListView(APIView):
                     continue
                 dev = users_by_email.get(resolver.resolve(email).lower()) or users_by_email.get(email)
                 seen = set()
-                node = users_by_id.get(dev.parent_id) if dev else None
+                node = dev  # a contributor who is a lead (e.g. AI Team Lead) is the lead for their own part
                 while node and node.id not in seen:
                     label = f"{node.role.role_name if node.role else ''} {node.custom_title or ''}".lower()
                     if 'lead' in label and not is_qa(node):
