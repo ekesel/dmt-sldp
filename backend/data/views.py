@@ -1171,7 +1171,7 @@ class ComplianceFlagListView(APIView):
                 qa_emails.update(e.lower() for e in resolver.all_aliases(canonical))
                 qa_emails.update({u.email.lower(), canonical.lower()})
 
-        # Responsible Tech Lead = first non-QA "lead" above EACH developer on the ticket in the org chart
+        # Responsible Tech Lead = first non-QA "lead" at or above EACH developer on the ticket in the org chart
         # (User.parent), so a backend + frontend story shows both the backend and the frontend TL instead of
         # whichever contributor happened to be listed first. Testers are skipped. Falls back to the ticket's
         # Tech Lead field when the org chart has no lead for them.
@@ -1184,7 +1184,7 @@ class ComplianceFlagListView(APIView):
                     continue
                 dev = users_by_email.get(resolver.resolve(email).lower()) or users_by_email.get(email)
                 seen = set()
-                node = users_by_id.get(dev.parent_id) if dev else None
+                node = dev  # a contributor who is a lead (e.g. AI Team Lead) is the lead for their own part
                 while node and node.id not in seen:
                     label = f"{node.role.role_name if node.role else ''} {node.custom_title or ''}".lower()
                     if 'lead' in label and not is_qa(node):
@@ -1195,6 +1195,17 @@ class ComplianceFlagListView(APIView):
                     seen.add(node.id)
                     node = users_by_id.get(node.parent_id)
             return ', '.join(leads) or None
+
+        qa_names = {' '.join(u.get_full_name().split()).casefold() for u in users_by_id.values()
+                    if u.get_full_name() and u.email and u.email.lower() in qa_emails}
+
+        def ticket_tech_lead(work_item):
+            """Fallback: the ticket's own Tech Lead field, unless that person is QA (matched by email or name)."""
+            email = (work_item.tech_lead_email or '').strip().lower()
+            name = ' '.join((work_item.tech_lead_name or '').split())
+            if (email and email in qa_emails) or (name and name.casefold() in qa_names):
+                return None
+            return name or email or None
 
         def get_assignee_names(work_item, code_level=False):
             def keep(email):
@@ -1222,7 +1233,7 @@ class ComplianceFlagListView(APIView):
                     responsible_name = item.pm_name or item.pm_email or None
                 elif failure in _TECH_VIOLATIONS:
                     responsible_role = 'Tech Lead'
-                    responsible_name = org_chart_tech_lead(item) or item.tech_lead_name or item.tech_lead_email or None
+                    responsible_name = org_chart_tech_lead(item) or ticket_tech_lead(item)
                 else:
                     responsible_role = None
                     responsible_name = None
@@ -1269,7 +1280,7 @@ class ComplianceFlagListView(APIView):
                     responsible_name = item.pm_name or item.pm_email or None
                 elif failure in _TECH_VIOLATIONS:
                     responsible_role = 'Tech Lead'
-                    responsible_name = org_chart_tech_lead(item) or item.tech_lead_name or item.tech_lead_email or None
+                    responsible_name = org_chart_tech_lead(item) or ticket_tech_lead(item)
                 else:
                     responsible_role = None
                     responsible_name = None
