@@ -53,6 +53,10 @@ export interface AssigneeEntry {
   has_allocation?: boolean;
   allocation_percentage?: number | null;
   allocation_period_label?: string;
+  workload_note?: string | null;
+  allocation_note?: string | null;
+  allocation_warning?: string | null;
+  use_allocation?: boolean;
 }
 
 export interface SprintDateInfo {
@@ -253,7 +257,7 @@ export function useDashboardData(
         return {
           ...assignee,
           allocation_percentage: allocPct,
-          has_allocation: hasAlloc,
+          has_allocation: assignee.has_allocation !== undefined ? assignee.has_allocation : hasAlloc,
           allocation_period_label: allocationPeriodLabel,
         };
       });

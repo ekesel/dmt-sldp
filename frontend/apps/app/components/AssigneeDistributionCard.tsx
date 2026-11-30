@@ -9,6 +9,7 @@ interface Props {
     loading?: boolean;
     sprintRangeLabel?: string;
     warnings?: WorkloadWarning[];
+    useAllocation?: boolean;
 }
 
 function getInitials(name: string): string {
@@ -54,7 +55,7 @@ function getSeniorityBadge(seniority?: string) {
     }
 }
 
-export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel = 'Last 5 sprints', warnings }: Props) {
+export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel = 'Last 5 sprints', warnings, useAllocation }: Props) {
     if (loading) {
         return (
             <div className="bg-card/60 backdrop-blur border border-border rounded-2xl p-6 flex items-center justify-center h-48">
@@ -65,53 +66,16 @@ export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel 
 
     if (!assignees || assignees.length === 0) return null;
 
-    // Parse unallocated users from warnings if allocation is missing for the month
-    const unallocatedNames = React.useMemo(() => {
-        const set = new Set<string>();
-        if (!warnings) return set;
-        for (const w of warnings) {
-            if (w.code === 'allocation_not_set') {
-                const match = w.message.match(/employee\(s\):\s*([^.]+)\./i);
-                if (match && match[1]) {
-                    const parts = match[1].split(/,|\band\b/i).map(s => s.trim().toLowerCase());
-                    parts.forEach(p => {
-                        const cleaned = p.replace(/\d+\s+more/i, '').trim();
-                        if (cleaned) set.add(cleaned);
-                    });
-                }
-            }
-        }
-        return set;
-    }, [warnings]);
-
-    const isPersonZeroAllocation = React.useCallback(
+    const isWarningVisible = React.useCallback(
         (person: AssigneeEntry) => {
-            // If allocation percentage is explicitly provided, only 0% shows the warning sign
-            if (typeof person.allocation_percentage === 'number') {
-                return person.allocation_percentage === 0;
-            }
-            if (person.has_allocation === false) {
-                return true;
-            }
-            if (person.has_allocation === true) {
+            // If "Use Allocation" is OFF in Workload Settings, never display the warning icon, regardless of has_allocation
+            if (person.use_allocation === false || useAllocation === false) {
                 return false;
             }
-
-            // Warnings reflect current month setup gaps; do not flag assignees against current-month warnings when viewing past periods
-            if (person.allocation_period_label && person.allocation_period_label !== 'this month') {
-                return false;
-            }
-
-            const nameLower = person.name.toLowerCase();
-            const emailPrefix = person.email.split('@')[0].toLowerCase();
-            return (
-                unallocatedNames.has(nameLower) ||
-                Array.from(unallocatedNames).some(
-                    (n) => nameLower.includes(n) || n.includes(nameLower) || emailPrefix.includes(n)
-                )
-            );
+            // Show a warning icon next to the member's name or status only when has_allocation === false
+            return person.has_allocation === false;
         },
-        [unallocatedNames]
+        [useAllocation]
     );
 
     // Ensure unique items by email to prevent duplicate key errors in UI
@@ -156,8 +120,6 @@ export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel 
                     const visibleWork = person.completed + person.in_progress;
                     const barWidth = Math.round((visibleWork / maxTotal) * 100);
 
-                    const isZeroAllocation = isPersonZeroAllocation(person);
-
                     const seniorityBadge = getSeniorityBadge(person.seniority || 'mid');
 
                     let workloadStatus: { label: string; className: string } | null = null;
@@ -170,17 +132,21 @@ export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel 
                     if (apiStatus) {
                         const statusLower = apiStatus.toLowerCase();
                         if (statusLower === 'overloaded') {
-                            workloadStatus = { label: 'Overloaded', className: 'bg-destructive/10 text-destructive border-destructive/20' };
+                            workloadStatus = { label: apiStatus, className: 'bg-destructive/10 text-destructive border-destructive/20' };
                             barColor = '#ef4444';
                         } else if (statusLower === 'balanced') {
-                            workloadStatus = { label: 'Balanced', className: 'bg-green-500/10 text-green-500 border-green-500/20' };
+                            workloadStatus = { label: apiStatus, className: 'bg-green-500/10 text-green-500 border-green-500/20' };
                             barColor = '#22c55e';
-                        } else if (statusLower === 'underutilised') {
-                            workloadStatus = { label: 'Underutilised', className: 'bg-warning/10 text-warning border-warning/20' };
+                        } else if (statusLower === 'underutilised' || statusLower === 'underutilized') {
+                            workloadStatus = { label: apiStatus, className: 'bg-warning/10 text-warning border-warning/20' };
                             barColor = '#eab308';
                         }
                     }
-                    // null workload_status means the person has 0 items - show no badge.
+                    // Requirement 1: If workload_status and workload_note are null, do not render the badge or tooltip.
+                    const shouldRenderBadge = Boolean(workloadStatus && (person.workload_status || person.workload_note));
+                    const hasStatusTooltip = Boolean(person.workload_note || person.allocation_note);
+                    const showWarning = isWarningVisible(person);
+                    const hasWarningTooltip = Boolean(person.allocation_warning && person.allocation_warning.trim());
 
                     return (
                         <div key={person.email} className="group w-full min-w-0">
@@ -202,22 +168,56 @@ export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel 
                                                     {seniorityBadge.label}
                                                 </span>
                                             )}
-                                            {workloadStatus && (
-                                                <span className={`text-[10px] px-1.5 py-0.5 rounded-full border font-semibold shrink-0 ${workloadStatus.className}`}>
-                                                    {workloadStatus.label}
-                                                </span>
+                                            {shouldRenderBadge && workloadStatus && (
+                                                <div className="relative group/status-tooltip inline-flex items-center">
+                                                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full border font-semibold shrink-0 cursor-default ${workloadStatus.className}`}>
+                                                        {workloadStatus.label}
+                                                    </span>
+                                                    {hasStatusTooltip && (
+                                                        <div
+                                                            role="tooltip"
+                                                            className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 opacity-0 invisible group-hover/status-tooltip:opacity-100 group-hover/status-tooltip:visible transition-all duration-150 z-50 pointer-events-none bg-popover text-popover-foreground border border-border shadow-xl rounded-lg py-1.5 px-3 text-xs min-w-[12rem] max-w-xs whitespace-normal"
+                                                        >
+                                                            {person.workload_note && (
+                                                                <div className="font-semibold text-foreground leading-tight">
+                                                                    {person.workload_note}
+                                                                </div>
+                                                            )}
+                                                            {person.allocation_note && (
+                                                                <div className="text-muted-foreground leading-tight mt-0.5">
+                                                                    {person.allocation_note}
+                                                                </div>
+                                                            )}
+                                                            <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-1 border-4 border-transparent border-t-border" />
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+                                            {showWarning && (
+                                                <div className="relative group/warning-tooltip inline-flex items-center">
+                                                    <span
+                                                        className="text-destructive inline-flex items-center cursor-default shrink-0"
+                                                        aria-label="Allocation warning"
+                                                        data-testid="allocation-warning-icon"
+                                                    >
+                                                        <AlertTriangle className="w-3.5 h-3.5" />
+                                                    </span>
+                                                    {hasWarningTooltip && (
+                                                        <div
+                                                            role="tooltip"
+                                                            className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 opacity-0 invisible group-hover/warning-tooltip:opacity-100 group-hover/warning-tooltip:visible transition-all duration-150 z-50 pointer-events-none bg-popover text-popover-foreground border border-border shadow-xl rounded-lg py-1.5 px-3 text-xs min-w-[12rem] max-w-xs whitespace-normal"
+                                                        >
+                                                            <div className="text-foreground leading-tight">
+                                                                {person.allocation_warning}
+                                                            </div>
+                                                            <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-1 border-4 border-transparent border-t-border" />
+                                                        </div>
+                                                    )}
+                                                </div>
                                             )}
                                             {person.is_portal_user && (
                                                 <span title="Can log in to portal">
                                                     <UserCheck className="w-3.5 h-3.5 text-accent shrink-0" />
-                                                </span>
-                                            )}
-                                            {isZeroAllocation && (
-                                                <span
-                                                    title={`0% allocation for ${person.allocation_period_label || 'this month'}`}
-                                                    className="text-destructive inline-flex items-center cursor-default shrink-0"
-                                                >
-                                                    <AlertTriangle className="w-3.5 h-3.5" />
                                                 </span>
                                             )}
                                         </div>
@@ -264,7 +264,7 @@ export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel 
                 <span className="flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 text-warning" /> In Progress</span>
                 <span className="flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 text-green-500" /> Completed</span>
                 <span className="flex items-center gap-1.5"><Clock className="w-3.5 h-3.5 text-primary" /> Avg Cycle</span>
-                {sortedAssignees.some(isPersonZeroAllocation) && (
+                {sortedAssignees.some(isWarningVisible) && (
                     <span className="flex items-center gap-1.5 text-destructive font-bold">
                         <AlertTriangle className="w-3.5 h-3.5" /> 0% Allocation
                     </span>

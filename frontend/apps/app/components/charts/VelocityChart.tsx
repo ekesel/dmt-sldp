@@ -41,7 +41,7 @@ export const VelocityChart: React.FC<VelocityChartProps> = ({ data }) => {
             style={{ width: '100%', minWidth: `${minWidth}px` }}
         >
             <ResponsiveContainer width="100%" height="100%" minHeight={240}>
-                <AreaChart data={data} margin={{ top: 10, right: 15, left: -5, bottom: 20 }}>
+                <AreaChart data={data} margin={{ top: 10, right: 20, left: 25, bottom: 20 }}>
                     <defs>
                         <linearGradient id="colorVel" x1="0" y1="0" x2="0" y2="1">
                             <stop offset="5%" stopColor="var(--color-primary)" stopOpacity={0.3} />
@@ -58,29 +58,42 @@ export const VelocityChart: React.FC<VelocityChartProps> = ({ data }) => {
                         interval={0}
                         height={110}
                         tick={(props: any) => {
-                            const { x, y, payload } = props;
+                            const { x, y, payload, index } = props;
                             const value = payload.value || '';
                             let line1 = value;
                             let line2 = '';
                             
-                            if (value.length > 25) {
-                                // Find a sensible place to split
-                                const mid = Math.floor(value.length / 2);
-                                let splitIndex = value.lastIndexOf(' ', mid + 8);
-                                if (splitIndex === -1 || splitIndex < 10) {
-                                    splitIndex = value.indexOf(' ', mid - 5);
-                                }
-                                if (splitIndex !== -1) {
-                                    line1 = value.substring(0, splitIndex);
-                                    line2 = value.substring(splitIndex + 1);
+                            if (value.length > 18) {
+                                // Prioritize splitting right before an opening bracket so dates/descriptions stay grouped
+                                const bracketIndex = value.indexOf(' (');
+                                if (bracketIndex >= 4 && bracketIndex <= 28) {
+                                    line1 = value.substring(0, bracketIndex);
+                                    line2 = value.substring(bracketIndex + 1);
                                 } else {
-                                    line1 = value.substring(0, mid);
-                                    line2 = value.substring(mid);
+                                    const mid = Math.floor(value.length / 2);
+                                    let splitIndex = value.lastIndexOf(' ', mid + 6);
+                                    if (splitIndex === -1 || splitIndex < 8) {
+                                        splitIndex = value.indexOf(' ', mid - 4);
+                                    }
+                                    if (splitIndex !== -1) {
+                                        line1 = value.substring(0, splitIndex);
+                                        line2 = value.substring(splitIndex + 1);
+                                    } else {
+                                        line1 = value.substring(0, mid);
+                                        line2 = value.substring(mid);
+                                    }
                                 }
                             }
 
+                            // Calculate horizontal reach of rotated text (cos 25° ≈ 0.906)
+                            // to ensure labels near the left boundary are never cut off.
+                            const maxLen = Math.max(line1.length, line2.length);
+                            const textReach = maxLen * 6.5 * 0.906;
+                            const minSafeX = textReach + 8;
+                            const adjustedX = (index === 0 && x < minSafeX) ? minSafeX : x;
+
                             return (
-                                <g transform={`translate(${x},${y})`}>
+                                <g transform={`translate(${adjustedX},${y})`}>
                                     <text
                                         x={0}
                                         y={0}
