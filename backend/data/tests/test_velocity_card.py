@@ -31,3 +31,12 @@ class VelocityCardDateRangeTest(TenantTestCase):
 
     def test_no_date_range_keeps_average(self):
         self.assertEqual(self.card(), 15)
+
+    def test_range_inside_a_sprint_still_returns_that_sprint(self):
+        """Graph showed 'No velocity data' for a range ending before the sprint did."""
+        from data.views import VelocityView
+        request = APIRequestFactory().get('/', {'project_id': self.project.id,
+                                                'start_date': '2026-09-18', 'end_date': '2026-09-24'})
+        force_authenticate(request, user=self.user)
+        rows = VelocityView.as_view()(request).data
+        self.assertEqual([r['sprint_name'] for r in rows], ['S2'])
