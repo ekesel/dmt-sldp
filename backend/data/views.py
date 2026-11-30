@@ -163,6 +163,19 @@ def _sprint_points_in_window(m, source_ids, start_date, end_date):
                                 start_date, end_date) or 0
 
 
+def _velocity_window(metrics_qs, start_date, end_date):
+    """SprintMetrics rows the Velocity History graph is built from. No date range: completed sprints
+    only (the running one would show partial numbers). With a range: every sprint overlapping it, the
+    running one included — _sprint_points_in_window counts just the points done inside the range.
+    Matching on sprint end date alone left the graph empty for a range inside a sprint, while the
+    KPI cards (built from items resolved in the range) still showed numbers."""
+    if not (start_date or end_date):
+        return metrics_qs.filter(sprint_end_date__lt=timezone.localdate())
+    if start_date:
+        metrics_qs = metrics_qs.filter(sprint_end_date__gte=start_date)
+    return metrics_qs.filter(sprint_start_date__lte=end_date or timezone.localdate())
+
+
 class VelocityView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -192,12 +205,7 @@ class VelocityView(APIView):
                 metrics_qs = metrics_qs.filter(sprint_name__in=list(names))
                 start_date = end_date = None
             else:
-                # Only completed sprints; the running sprint would show partial numbers.
-                metrics_qs = metrics_qs.filter(sprint_end_date__lt=timezone.localdate())
-            if start_date:
-                metrics_qs = metrics_qs.filter(sprint_end_date__gte=start_date)
-            if end_date:
-                metrics_qs = metrics_qs.filter(sprint_end_date__lte=end_date)
+                metrics_qs = _velocity_window(metrics_qs, start_date, end_date)
             metrics = list(metrics_qs) if (start_date or end_date or sprint_ids) else list(metrics_qs[:5])
 
             source_conf_ids = list(SourceConfiguration.objects.filter(project_id=project_id).values_list('id', flat=True))
@@ -221,12 +229,7 @@ class VelocityView(APIView):
             projects = Project.objects.all()
            
             for proj in projects:
-                proj_qs = SprintMetrics.objects.filter(project=proj, sprint_end_date__lt=timezone.localdate()).order_by('-sprint_end_date')
-                if start_date:
-                    proj_qs = proj_qs.filter(sprint_end_date__gte=start_date)
-                if end_date:
-                    proj_qs = proj_qs.filter(sprint_end_date__lte=end_date)
-                
+                proj_qs = _velocity_window(SprintMetrics.objects.filter(project=proj), start_date, end_date).order_by('-sprint_end_date')
                 last_5 = list(proj_qs[:5]) if not (start_date or end_date) else list(proj_qs)
                 if last_5:
                     if start_date or end_date:
@@ -247,11 +250,7 @@ class VelocityView(APIView):
             
             # Fallback if no per-project metrics exist
             if not data:
-                global_qs = SprintMetrics.objects.filter(project__isnull=True, sprint_end_date__lt=timezone.localdate()).order_by('-sprint_end_date')
-                if start_date:
-                    global_qs = global_qs.filter(sprint_end_date__gte=start_date)
-                if end_date:
-                    global_qs = global_qs.filter(sprint_end_date__lte=end_date)
+                global_qs = _velocity_window(SprintMetrics.objects.filter(project__isnull=True), start_date, end_date).order_by('-sprint_end_date')
                 metrics = list(global_qs[:5]) if not (start_date or end_date) else list(global_qs)
                 for m in metrics:
                     base_sprint = (m.sprint_name or "Unknown Sprint").split(' (')[0]
