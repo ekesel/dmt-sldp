@@ -102,6 +102,22 @@ class ComplianceNotificationTest(TenantTestCase):
         self.assertEqual(Notification.objects.get(user=dev).data['failures'], ['missing_ac_quality', 'missing_pr_link'])
         self.assertEqual(Notification.objects.get(user=qa).data['failures'], ['missing_ac_quality'])
 
+    def test_alerts_reach_canonical_account_not_alias_duplicate(self):
+        """A nameless alias account created before the real one must not swallow the real person's alerts."""
+        from data.models import UserIdentityMapping
+        from notifications.models import Notification
+        from users.models import User
+
+        dup = User.objects.create_user(username='dup', email='arun@alias.example.com', password='p', tenant=self.tenant)
+        real = User.objects.create_user(username='arun', email='arun@real.example.com', password='p', tenant=self.tenant,
+                                        first_name='Arun')
+        UserIdentityMapping.objects.create(canonical_email='arun@real.example.com', canonical_name='Arun',
+                                           source_identities=[{'email': 'arun@alias.example.com'}])
+        self.item('S-8', ['missing_ac_quality'], resolved_assignee=dup,
+                  assignee_contributions=[{'email': 'arun@alias.example.com'}, {'email': 'arun@real.example.com'}])
+        self.assertEqual(self.notify(), 1)
+        self.assertEqual(list(Notification.objects.values_list('user_id', flat=True)), [real.id])
+
     def test_stale_alerts_marked_read(self):
         from data.models import WorkItem
         from notifications.models import Notification
