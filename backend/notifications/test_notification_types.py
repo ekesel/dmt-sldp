@@ -73,3 +73,31 @@ class NotificationTypeRulesTest(TenantTestCase):
                 self.captureOnCommitCallbacks(execute=True):
             Notification.objects.create(user=self.b, message='x')
         self.assertEqual(Notification.objects.count(), 1)
+
+    def test_sync_failure_alerts_admins_once_per_streak(self):
+        from unittest import mock
+        from configuration.models import Project, SourceConfiguration
+        from configuration.tasks import perform_sync_task
+        from notifications.models import Notification
+        from users.models import User
+
+        admin = User.objects.create_user(username='adm', email='adm@x.test', password='p', tenant=self.tenant,
+                                         is_staff=True)
+        project = Project.objects.create(tenant=self.tenant, name='P', key='P')
+        src = SourceConfiguration.objects.create(project=project, source_type='jira', name='J',
+                                                 base_url='https://j.test', failure_alert_threshold=2)
+        broken = mock.Mock(**{'sync.side_effect': RuntimeError('401 token expired')})
+        with mock.patch('configuration.tasks.get_channel_layer'), \
+                mock.patch('configuration.tasks.ConnectorFactory.get_connector', return_value=broken):
+            for _ in range(3):
+                perform_sync_task.apply(args=[src.id])
+        alerts = Notification.objects.filter(notification_type='etl_failure')
+        self.assertEqual(list(alerts.values_list('user_id', flat=True)), [admin.id])   # at threshold, once
+        self.assertIn('401 token expired', alerts.get().message)
+
+        ok = mock.Mock(**{'sync.return_value': {'item_count': 0}})
+        with mock.patch('configuration.tasks.get_channel_layer'), \
+                mock.patch('configuration.tasks.update_all_sprint_metrics'), \
+                mock.patch('configuration.tasks.ConnectorFactory.get_connector', return_value=ok):
+            perform_sync_task.apply(args=[src.id])
+        self.assertTrue(alerts.get().is_read)                                          # recovered

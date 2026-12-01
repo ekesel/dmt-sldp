@@ -118,6 +118,25 @@ class ComplianceNotificationTest(TenantTestCase):
         self.assertEqual(self.notify(), 1)
         self.assertEqual(list(Notification.objects.values_list('user_id', flat=True)), [real.id])
 
+    def test_unassigned_ticket_alerts_pm_until_assigned(self):
+        from data.models import WorkItem
+        from notifications.models import Notification
+        from users.models import RoleTable, User
+
+        pm = User.objects.create_user(username='pm', email='pm@x.test', password='p', tenant=self.tenant,
+                                      role=RoleTable.objects.create(role_name='QA Lead'))  # QA filter skipped for PM
+        story = self.item('S-9', ['missing_ac_quality', 'missing_pr_link'], resolved_assignee=None,
+                          assignee_email='', pm_email='PM@x.test')
+        self.assertEqual(self.notify(), 1)
+        n = Notification.objects.get(user=pm)
+        self.assertEqual((n.data['unassigned'], n.data['failures']), (True, ['missing_ac_quality', 'missing_pr_link']))
+        self.assertEqual(self.notify(), 0)
+
+        WorkItem.objects.filter(pk=story.pk).update(resolved_assignee=self.user)
+        self.assertEqual(self.notify(), 1)                              # assignee alerted
+        n.refresh_from_db()
+        self.assertTrue(n.is_read)                                      # PM's alert stale
+
     def test_stale_alerts_marked_read(self):
         from data.models import WorkItem
         from notifications.models import Notification
