@@ -37,17 +37,27 @@ TECH_FLAGS = {'missing_pr_link', 'unit_testing_not_done', 'missing_dmt_signoff'}
 
 
 def _recipients(tenant):
-    """(email -> user id, QA user ids) for this tenant; emails include identity-resolver canonicals."""
+    """(lookup, canon_id, QA user ids) for this tenant.
+
+    A person can have several accounts (e.g. a nameless alias account auto-created for an
+    @opencompliance.ai email next to their real @samta.ai one). Alerts must reach the account the identity
+    mapping calls canonical, so: a user's own email always wins over another account's resolved canonical,
+    and lookups try the canonical email before the raw alias."""
     from data.analytics.identity_resolver import IdentityResolver
     from users.models import User
 
     resolver = IdentityResolver()
     resolver.load()
     users = User.objects.filter(tenant=tenant, is_active=True).exclude(email='')
+    # Named accounts first, so a nameless duplicate never claims a shared key.
+    rows = sorted(users.values_list('id', 'email', 'first_name'), key=lambda r: (not (r[2] or '').strip(), r[0]))
     by_email = {}
-    for uid, email in users.values_list('id', 'email'):
-        for e in {email.lower(), (resolver.resolve(email.lower()) or '').lower()} - {''}:
-            by_email.setdefault(e, uid)
+    for uid, email, _ in rows:                      # pass 1: every account owns its own email
+        by_email.setdefault(email.strip().lower(), uid)
+    for uid, email, _ in rows:                      # pass 2: canonicals only fill gaps
+        by_email.setdefault((resolver.resolve(email.strip().lower()) or '').lower(), uid)
+    by_email.pop('', None)
+    email_of = dict(User.objects.filter(tenant=tenant).exclude(email='').values_list('id', 'email'))
     # Same QA rule as the Compliance screen: role name/category or org-chart title mentions QA/test/quality.
     qa_ids = {u.id for u in users.select_related('role')
               if any(k in ' '.join(filter(None, [u.role.role_name if u.role else '', u.role.role_category if u.role else '',
@@ -55,8 +65,15 @@ def _recipients(tenant):
 
     def lookup(email):
         email = (email or '').strip().lower()
-        return by_email.get(email) or by_email.get((resolver.resolve(email) or '').lower()) if email else None
-    return lookup, qa_ids
+        if not email:
+            return None
+        return by_email.get((resolver.resolve(email) or '').lower()) or by_email.get(email)
+
+    def canon_id(uid):
+        """A stored user id (e.g. resolved_assignee) moved to that person's canonical account."""
+        return (lookup(email_of.get(uid)) or uid) if uid else None
+
+    return lookup, canon_id, qa_ids
 
 
 def notify_compliance_failures(source_id: int) -> int:
@@ -70,7 +87,7 @@ def notify_compliance_failures(source_id: int) -> int:
     tenant = Tenant.objects.filter(schema_name=connection.schema_name).first()
     project_id = SourceConfiguration.objects.filter(id=source_id).values_list('project_id', flat=True).first()
     cutoff = timezone.now() - SPRINT_GRACE
-    lookup, qa_ids = _recipients(tenant)
+    lookup, canon_id, qa_ids = _recipients(tenant)
     alerts = Notification.objects.filter(tenant=tenant, notification_type=Notification.TYPE_COMPLIANCE_FAILURE)
 
     # Fixed items: their alerts are no longer actionable.
@@ -95,7 +112,7 @@ def notify_compliance_failures(source_id: int) -> int:
         all_failures = sorted(item.compliance_failures or [])
         if not all_failures:
             continue
-        user_ids = {item.resolved_assignee_id} - {None}
+        user_ids = {canon_id(item.resolved_assignee_id)} - {None}
         user_ids |= {lookup(c.get('email')) for c in (item.assignee_contributions or [])} - {None}
         if not user_ids:
             user_ids = {lookup(item.assignee_email)} - {None}

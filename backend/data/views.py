@@ -1222,6 +1222,12 @@ class ComplianceFlagListView(APIView):
                 primary = 'Unassigned'
             return [primary]
 
+        def detected_at(work_item):
+            """When the item's latest violation episode was detected (the card date); last update if unknown."""
+            history = work_item.violation_history or []
+            last = history[-1] if history and isinstance(history[-1], dict) else {}
+            return last.get('detected_at') or work_item.updated_at
+
         # Process active non-compliant items
         for item in items:
             project_name = source_to_project.get(item.source_config_id, "Unknown Project")
@@ -1249,7 +1255,7 @@ class ComplianceFlagListView(APIView):
                     "work_item_title": item.title,
                     "flag_type": failure,
                     "severity": severity,
-                    "created_at": item.updated_at,
+                    "created_at": detected_at(item),
                     "project_name": project_name,
                     "assignee_name": assignee_names[0],
                     "assignee_names": assignee_names,
@@ -1296,7 +1302,7 @@ class ComplianceFlagListView(APIView):
                     "work_item_title": item.title,
                     "flag_type": failure,
                     "severity": severity,
-                    "created_at": item.updated_at,
+                    "created_at": detected_at(item),
                     "project_name": project_name,
                     "assignee_name": assignee_names[0],
                     "assignee_names": assignee_names,

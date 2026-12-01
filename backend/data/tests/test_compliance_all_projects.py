@@ -170,6 +170,16 @@ class ComplianceAllProjectsTest(TenantTestCase):
         self.assertEqual(self.get(ComplianceFlagListView, {'work_item_id': one.id})['total_count'],
                          self.get(ComplianceFlagListView)['total_count'])
 
+    def test_card_date_is_detection_not_last_update(self):
+        from data.models import WorkItem
+        from data.views import ComplianceFlagListView
+        WorkItem.objects.filter(title='a-fixed').update(violation_history=[
+            {'failures': ['missing_pr_link'], 'detected_at': '2026-10-01T00:00:00+00:00',
+             'cleared_at': '2026-10-13T00:00:00+00:00'}])
+        rows = {f['work_item_title']: f for f in self.get(ComplianceFlagListView, {'page_size': 50})['data']}
+        self.assertEqual(rows['a-fixed']['created_at'], '2026-10-01T00:00:00+00:00')
+        self.assertEqual(rows['a-bad']['created_at'], WorkItem.objects.get(title='a-bad').updated_at)  # no history
+
     def test_fixed_later_api_uses_same_id_as_flags(self):
         from data.models import WorkItem
         from data.views import ComplianceFixedLaterView
