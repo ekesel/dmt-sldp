@@ -77,8 +77,8 @@ def _recipients(tenant):
 
 
 def notify_compliance_failures(source_id: int) -> int:
-    """Notify every assignee of a failing story once per violation episode + their failure set, and mark
-    alerts read once they're stale (item fixed, or superseded by a newer alert). Returns count sent."""
+    """Notify every assignee (or, if it has none, its PM) of a failing story once per violation episode +
+    their failure set, and mark alerts read once they're stale (item fixed, or superseded by a newer alert). Returns count sent."""
     from configuration.models import SourceConfiguration
     from data.models import WorkItem
     from notifications.models import Notification
@@ -116,11 +116,19 @@ def notify_compliance_failures(source_id: int) -> int:
         user_ids |= {lookup(c.get('email')) for c in (item.assignee_contributions or [])} - {None}
         if not user_ids:
             user_ids = {lookup(item.assignee_email)} - {None}
+        # Nobody owns the ticket: its PM gets the full alert so they can assign it.
+        unassigned = not user_ids
+        if unassigned:
+            user_ids = {lookup(item.pm_email)} - {None}
+        else:  # once assigned, the PM's "unassigned" alert is stale
+            alerts.filter(data__work_item_id=item.id, data__unassigned=True, is_read=False) \
+                .exclude(user_id__in=user_ids).update(is_read=True)
         episode = _open_episode(item)
         severity = 'critical' if item.status_category == 'done' else 'warning'
 
         for user_id in user_ids:
-            failures = [f for f in all_failures if user_id not in qa_ids or f not in TECH_FLAGS]
+            failures = all_failures if unassigned else [f for f in all_failures
+                                                        if user_id not in qa_ids or f not in TECH_FLAGS]
             if not failures:
                 continue
             existing = alerts.filter(user_id=user_id, data__work_item_id=item.id)
@@ -139,8 +147,9 @@ def notify_compliance_failures(source_id: int) -> int:
                 tenant=tenant,
                 user_id=user_id,
                 notification_type=Notification.TYPE_COMPLIANCE_FAILURE,
-                title=f"Compliance Failure: {item.external_id}",
-                message=f"Work item {item.title} does not meet DMT standards ({severity}): {labels}.",
+                title=f"{'Unassigned ' if unassigned else ''}Compliance Failure: {item.external_id}",
+                message=(f"Work item {item.title} does not meet DMT standards ({severity}): {labels}."
+                         + (" It has no assignee; please assign it." if unassigned else "")),
                 data={
                     'work_item_id': item.id,
                     'sprint_id': item.sprint_id,
@@ -148,6 +157,7 @@ def notify_compliance_failures(source_id: int) -> int:
                     'failures': failures,
                     'severity': severity,
                     'episode': episode,
+                    'unassigned': unassigned,
                 },
             )
             sent += 1

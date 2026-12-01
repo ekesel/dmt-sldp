@@ -327,17 +327,9 @@ class PasswordResetRequestView(APIView):
         ).exists():
             return Response({'message': 'If an account exists with this email, admins have been notified.'}, status=status.HTTP_200_OK)
 
+        from notifications.models import admin_recipients
         tenant = getattr(user, 'tenant', None)
-        admins = User.objects.none()
-        
-        if tenant:
-            admins = admins | User.objects.filter(tenant=tenant, is_staff=True)
-            
-        # Always include platform admins and superusers
-        admins = admins | User.objects.filter(is_platform_admin=True)
-        admins = admins | User.objects.filter(is_superuser=True)
-        
-        admins = admins.distinct()
+        admins = admin_recipients(tenant)
 
         # Create notification for each admin
         for admin in admins:

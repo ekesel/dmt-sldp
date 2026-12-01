@@ -96,7 +96,8 @@ def perform_sync_task(self, source_id: int):
         source.consecutive_failures = 0
         source.current_task_id = None
         source.save()
-        
+        _clear_sync_failure_alerts(source_id)
+
         emit_progress(100, f"Sync completed. {stats.get('item_count', 0)} items processed.", status='success')
         
         # Signal dashboard to refresh metrics
@@ -134,10 +135,37 @@ def perform_sync_task(self, source_id: int):
             source.consecutive_failures += 1
             source.current_task_id = None
             source.save()
+            # Exactly at the threshold: one alert per failure streak, reset by the next successful sync.
+            if source.consecutive_failures == source.failure_alert_threshold:
+                _alert_sync_failure(source, e)
         except Exception as db_err:
             logger.error(f"Failed to update source status after sync failure: {db_err}")
             
         emit_progress(0, f"Sync failed: {str(e)}", status='failed')
+
+
+def _alert_sync_failure(source, error):
+    """Tell the tenant's admins that a source keeps failing to sync."""
+    from notifications.models import Notification, admin_recipients
+    tenant = source.project.tenant
+    for admin in admin_recipients(tenant):
+        Notification.objects.create(
+            user=admin,
+            tenant=tenant,
+            notification_type=Notification.TYPE_ETL_FAILURE,
+            title=f"Sync failing: {source.name}",
+            message=(f"{source.name} ({source.source_type}) in project {source.project.name} has failed "
+                     f"{source.consecutive_failures} syncs in a row. Last error: {str(error)[:300]}"),
+            data={'source_id': source.id, 'project_id': source.project_id,
+                  'consecutive_failures': source.consecutive_failures},
+        )
+
+
+def _clear_sync_failure_alerts(source_id):
+    """A successful sync makes this source's open failure alerts stale."""
+    from notifications.models import Notification
+    Notification.objects.filter(notification_type=Notification.TYPE_ETL_FAILURE, is_read=False,
+                                data__source_id=source_id).update(is_read=True)
 
 
 def _backfill_pm_tech_lead(source_id: int):
