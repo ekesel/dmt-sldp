@@ -260,6 +260,64 @@ def update_all_sprint_metrics(schema_name=None, project_id=None):
 
     return f"Updated metrics for {count} sprints in {connection.schema_name} ({failed} failed)"
 
+def rollup_pr_ai_usage(project_id):
+    """Write each work item's AI code % (weighted over its linked PRs' analyzed diffs) for one project.
+    Runs in the current tenant schema; returns (items updated, PRs matched)."""
+    project_source_ids = list(SourceConfiguration.objects.filter(project_id=project_id).values_list('id', flat=True))
+    items = WorkItem.objects.filter(source_config_id__in=project_source_ids)
+    rollup_count = 0
+    prs_matched = 0
+    
+    for item in items:
+        matched_prs = []
+        
+        # Explicit PR Links
+        if item.pr_links:
+            for link in item.pr_links:
+                parts = link.strip('/').split('/')
+                if parts and parts[-1].isdigit():
+                    pr_id = parts[-1]
+                    matches = PullRequest.objects.filter(
+                        source_config_id__in=project_source_ids,
+                        external_id=pr_id
+                    )
+                    for m in matches:
+                        if m not in matched_prs:
+                            matched_prs.append(m)
+                            
+        # Fallback
+        if not matched_prs:
+            
+            matches = PullRequest.objects.filter(
+                Q(title__icontains=item.external_id) | 
+                Q(source_branch__icontains=item.external_id) |
+                Q(pr_url__icontains=item.external_id),
+                source_config_id__in=project_source_ids
+            )
+            for m in matches:
+                if m not in matched_prs:
+                    matched_prs.append(m)
+        
+        if matched_prs:
+            total_ai_lines = 0
+            total_changed_lines = 0
+            
+            for pr in matched_prs:
+                if pr.ai_generated_lines is not None and pr.total_changed_lines is not None:
+                    total_ai_lines += pr.ai_generated_lines
+                    total_changed_lines += pr.total_changed_lines
+            
+            if total_changed_lines > 0:
+                percent = (total_ai_lines / total_changed_lines) * 100.0
+                item.code_ai_usage_percent = round(percent, 2)
+                item.save(update_fields=['code_ai_usage_percent'])
+                rollup_count += 1
+            
+            prs_matched += len(matched_prs)
+                
+    return rollup_count, prs_matched
+
+
 @shared_task
 @tenant_aware_task
 def analyze_pr_ai_usage(source_id, schema_name=None):
@@ -296,60 +354,9 @@ def analyze_pr_ai_usage(source_id, schema_name=None):
         if connector:
             connector.sync(source.project.tenant.id, source.id, progress_callback=progress_cb)
             
-        # 2. Rollup: WorkItem.code_ai_usage_percent 
-        # (Weighted average based on pr_links mapped to WorkItems)
-        project_source_ids = list(SourceConfiguration.objects.filter(project_id=source.project.id).values_list('id', flat=True))
-        items = WorkItem.objects.filter(source_config_id__in=project_source_ids)
-        rollup_count = 0
-        prs_matched = 0
-        
-        for item in items:
-            matched_prs = []
-            
-            # Explicit PR Links
-            if item.pr_links:
-                for link in item.pr_links:
-                    parts = link.strip('/').split('/')
-                    if parts and parts[-1].isdigit():
-                        pr_id = parts[-1]
-                        matches = PullRequest.objects.filter(
-                            source_config_id__in=project_source_ids,
-                            external_id=pr_id
-                        )
-                        for m in matches:
-                            if m not in matched_prs:
-                                matched_prs.append(m)
-                                
-            # Fallback
-            if not matched_prs:
-                
-                matches = PullRequest.objects.filter(
-                    Q(title__icontains=item.external_id) | 
-                    Q(source_branch__icontains=item.external_id) |
-                    Q(pr_url__icontains=item.external_id),
-                    source_config_id__in=project_source_ids
-                )
-                for m in matches:
-                    if m not in matched_prs:
-                        matched_prs.append(m)
-            
-            if matched_prs:
-                total_ai_lines = 0
-                total_changed_lines = 0
-                
-                for pr in matched_prs:
-                    if pr.ai_generated_lines is not None and pr.total_changed_lines is not None:
-                        total_ai_lines += pr.ai_generated_lines
-                        total_changed_lines += pr.total_changed_lines
-                
-                if total_changed_lines > 0:
-                    percent = (total_ai_lines / total_changed_lines) * 100.0
-                    item.code_ai_usage_percent = round(percent, 2)
-                    item.save(update_fields=['code_ai_usage_percent'])
-                    rollup_count += 1
-                
-                prs_matched += len(matched_prs)
-                    
+        # 2. Rollup: WorkItem.code_ai_usage_percent
+        rollup_count, prs_matched = rollup_pr_ai_usage(source.project_id)
+
         log.status = 'success'
         if source.source_type in ['azure_devops_git', 'azure_devops', 'azure_boards']:
             log.error_message = f"Analyzed PRs. Matched {prs_matched} PRs. Native ADO AI Usage metrics preserved."

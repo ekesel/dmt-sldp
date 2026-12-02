@@ -19,6 +19,7 @@ DEFAULT_FIELD_NAMES = {
     'tech_lead_name_id': 'Tech Lead',
     'ai_usage_id': '% AI Usage',
     'coverage_id': 'Unit test Coverage %',
+    'ai_exception_id': 'AI Exception',
 }
 
 
@@ -496,6 +497,9 @@ class ClickupConnector(BaseConnector):
             except (ValueError, TypeError):
                 pass
 
+        ai_exception_val = get_cf_value(config_mapping.get('ai_exception_id'))
+        ai_exception = ai_exception_val is True or str(ai_exception_val).strip().lower() in ('y', 'yes', 'true', '1')
+
         # 2. PR Link
         pr_link_id = config_mapping.get('pr_link_id')
         pr_link = get_cf_value(pr_link_id)
@@ -608,6 +612,7 @@ class ClickupConnector(BaseConnector):
             'priority': priority,
             'story_points': story_points,
             'ai_usage_percent': ai_usage_percent,
+            'ai_exception': ai_exception,
             'coverage_percent': coverage_percent,
             'parent': parent_obj,
             'creator_email': self.identity_resolver.resolve(task.get('creator', {}).get('email')),
@@ -643,7 +648,13 @@ class ClickupConnector(BaseConnector):
             violation_tracking = {'violation_history': [], 'had_violations': False, 'violations_cleared_at': None}
         else:
             threshold = self.config.get('coverage_threshold', 80.0)
+            # Own AI use from the fresh fields (+ PR analysis already stored on the row), sub-tasks from the DB.
+            existing = WorkItem.objects.filter(source_config_id=source_id, external_id=external_id) \
+                .values('pk', 'code_ai_usage_percent').first() or {}
+            own = (ai_exception, ai_usage_percent, existing.get('code_ai_usage_percent'))
+            work_item_data['ai_flags'] = self._ai_flags(existing.get('pk'), own=own)
             is_compliant, compliance_failures = ComplianceEngine.check_compliance(work_item_data, coverage_threshold=threshold)
+            del work_item_data['ai_flags']
             violation_tracking = self._track_violation_history(source_id, external_id, is_compliant, compliance_failures)
 
         work_item_data['dmt_compliant'] = is_compliant

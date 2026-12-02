@@ -16,9 +16,10 @@ class PRDiffAnalyzer:
         re.IGNORECASE
     )
     
-    # Matches: # AI GENERATED END, // AI GENERATED CODE BLOCK ENDS, */ AI_GENERATED_END, --> AI-GENERATED BLOCK ENDS
+    # Matches: # AI GENERATED END, // AI GENERATED CODE BLOCK ENDS, */ AI_GENERATED_END, --> AI-GENERATED BLOCK ENDS,
+    # # AI Generated Code Block End (OCS). Checked before START_RE, which also matches "...CODE BLOCK End".
     END_RE = re.compile(
-        r'^\s*(?:#|//|\*/|-->|\*)\s*AI[\s\-_]*GENERATED[\s\-_]*(CODE[\s\-_]*)?(END|BLOCK[\s\-_]*ENDS)',
+        r'^\s*(?:#|//|/\*|\*/|-->|<!--|\*)\s*AI[\s\-_]*GENERATED[\s\-_]*(CODE[\s\-_]*)?(BLOCK[\s\-_]*)?ENDS?\b',
         re.IGNORECASE
     )
 
@@ -67,13 +68,13 @@ class PRDiffAnalyzer:
                 # Strip the leading '+' and whitespace to match comment prefixes
                 clean_line = line[1:].strip()
                 
+                if cls.END_RE.match(clean_line):
+                    in_ai_block = False
+                    continue
+
                 if cls.START_RE.match(clean_line):
                     in_ai_block = True
                     # Don't increment ai_lines for the marker line itself
-                    continue
-                    
-                if cls.END_RE.match(clean_line):
-                    in_ai_block = False
                     continue
                     
                 if cls.SIGNATURE_RE.match(clean_line):

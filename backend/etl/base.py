@@ -256,6 +256,33 @@ class BaseConnector(ABC):
     # Item types a connector exempts from DMT even at root level (ADO clears leaf tasks).
     _compliance_exempt_types: tuple = ()
 
+    _AI_FLAGS = ('ai_used_without_exception', 'ai_usage_not_reported')
+
+    def _ai_flags(self, item_pk=None, own=None) -> list:
+        """AI flags for a root item on a source that forbids AI (config_json "ai_not_allowed"), from the item
+        and its sub-tasks. Each row shows AI use via its % AI Usage field or AI code found in its PRs:
+        used without an AI Exception -> ai_used_without_exception; an AI Exception with no AI use shown
+        anywhere -> ai_usage_not_reported. `own` = (ai_exception, ai_usage_percent, code_ai_usage_percent)
+        replaces the item's stored row while it is being re-fetched (not saved yet)."""
+        if not self.config.get('ai_not_allowed'):
+            return []
+        from data.models import WorkItem
+        rows = [own] if own is not None else []
+        if item_pk:
+            scope = Q(parent_id=item_pk) | Q(parent__parent_id=item_pk)
+            if own is None:
+                scope |= Q(pk=item_pk)
+            rows += list(WorkItem.objects.filter(scope, deleted_at__isnull=True)
+                         .values_list('ai_exception', 'ai_usage_percent', 'code_ai_usage_percent'))
+        found = set()
+        for exception, field_pct, code_pct in rows:
+            used = (field_pct or 0) > 0 or (code_pct or 0) > 0
+            if used and not exception:
+                found.add('ai_used_without_exception')
+            if exception and not used:
+                found.add('ai_usage_not_reported')
+        return [f for f in self._AI_FLAGS if f in found]
+
     def _recompute_root_compliance(self, source_id: int):
         """
         Re-run compliance on every root item from its stored fields.
@@ -285,6 +312,7 @@ class BaseConnector(ABC):
                 'unit_testing_status': item.unit_testing_status,
                 'pr_links': item.pr_links,
                 'reviewer_dmt_signoff': item.reviewer_dmt_signoff,
+                'ai_flags': self._ai_flags(item.pk),
             })
             if is_compliant == item.dmt_compliant and failures == (item.compliance_failures or []):
                 continue
@@ -443,6 +471,7 @@ class BaseConnector(ABC):
                 'unit_testing_status': item.unit_testing_status,
                 'pr_links': item.pr_links,
                 'reviewer_dmt_signoff': item.reviewer_dmt_signoff,
+                'ai_flags': self._ai_flags(item.pk),
             }
             prev_compliant = item.dmt_compliant
             is_compliant, failures = ComplianceEngine.check_compliance(item_data)
