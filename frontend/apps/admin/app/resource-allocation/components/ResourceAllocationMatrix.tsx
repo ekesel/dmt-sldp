@@ -148,6 +148,26 @@ export function ResourceAllocationMatrix() {
     }
   }, [queryError, loadError]);
 
+  // Prevent mouse wheel from incrementing/decrementing numeric inputs
+  useEffect(() => {
+    const handleWindowWheel = () => {
+      if (
+        document.activeElement instanceof HTMLInputElement &&
+        document.activeElement.type === 'number'
+      ) {
+        document.activeElement.blur();
+      }
+    };
+    window.addEventListener('wheel', handleWindowWheel, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('wheel', handleWindowWheel, { capture: true });
+    };
+  }, []);
+
+  const handleWheelBlur = (e: React.WheelEvent<HTMLInputElement>) => {
+    e.currentTarget.blur();
+  };
+
   // Sync React Query data into local state for editing
   useEffect(() => {
     if (queryData) {
@@ -672,6 +692,7 @@ export function ResourceAllocationMatrix() {
                                 proj.id
                               )
                             }
+                            onWheel={handleWheelBlur}
                             className={`w-12 sm:w-16 text-center text-xs sm:text-sm font-semibold rounded-md sm:rounded-lg px-1 sm:px-1.5 py-1 sm:py-1.5 border transition ${getCellInputClasses(
                               isOver,
                               hasAllocation

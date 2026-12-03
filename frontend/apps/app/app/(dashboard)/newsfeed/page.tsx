@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import PostCard from '../../../components/newsfeedUI/PostCard';
 import PostModal from '../../../components/newsfeedUI/PostModal';
 import CreatePostButton from '../../../components/newsfeedUI/CreatePostButton';
@@ -22,6 +22,25 @@ const NewsfeedPage = () => {
     const targetPostId = Number.isNaN(parsedPostId) ? null : parsedPostId;
 
     const { posts, loading, loadMorePosts, hasNextPage } = useNewsfeedQuery(targetPostId);
+    const autoLoadedLenRef = useRef<number>(0);
+
+    useEffect(() => {
+        autoLoadedLenRef.current = 0;
+    }, [targetPostId]);
+
+    useEffect(() => {
+        if (
+            targetPostId !== null &&
+            !loading &&
+            hasNextPage &&
+            posts.length > 0 &&
+            !posts.some((p) => p.post_id === targetPostId) &&
+            autoLoadedLenRef.current !== posts.length
+        ) {
+            autoLoadedLenRef.current = posts.length;
+            loadMorePosts();
+        }
+    }, [targetPostId, loading, hasNextPage, posts, loadMorePosts]);
     const { mutateAsync: createPostMutation } = useCreatePostMutation();
     const { mutateAsync: updatePostMutation } = useUpdatePostMutation();
     const { mutateAsync: deletePostMutation } = useDeletePostMutation();
