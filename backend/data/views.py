@@ -1078,8 +1078,9 @@ def _valid_compliance_sprint(project_id, sprint_id):
 
 
 def _compliance_sprint_ids(project_id, sprint_id):
-    """Sprints the Compliance screen covers: the chosen one, else each project's latest sprint
-    (same order as the sprint dropdown), so All Projects = every project's default view combined."""
+    """Sprints the Compliance screen covers: the chosen one, else each project's latest started sprint
+    (same order as the sprint dropdown, skipping sprints that haven't begun — the SprintSelector default
+    does the same), so All Projects = every project's default view combined."""
     if sprint_id and sprint_id not in ['null', 'undefined', '']:
         return [sprint_id]
     used_sources = Sprint.objects.values_list('source_config_id', flat=True).distinct()
@@ -1090,8 +1091,13 @@ def _compliance_sprint_ids(project_id, sprint_id):
     for sid, pid in sources.values_list('id', 'project_id'):
         by_project.setdefault(pid, []).append(sid)
     order = (F('end_date').desc(nulls_last=True), F('start_date').desc(nulls_last=True))
-    ids = (Sprint.objects.filter(source_config_id__in=src).order_by(*order).values_list('id', flat=True).first()
-           for src in by_project.values())
+    started = Q(start_date__isnull=True) | Q(start_date__lte=timezone.now())
+    ids = []
+    for src in by_project.values():
+        project_sprints = Sprint.objects.filter(source_config_id__in=src).order_by(*order)
+        # A project whose only sprints are still in the future keeps the old pick rather than showing nothing.
+        ids.append((project_sprints.filter(started).values_list('id', flat=True).first()
+                    or project_sprints.values_list('id', flat=True).first()))
     return [i for i in ids if i]
 
 
@@ -1340,11 +1346,11 @@ class ComplianceFlagResolveView(APIView):
 
 class ComplianceSummaryView(APIView):
     """
-    Returns KPI summary stats for the Compliance page.
-    - overall_health: compliance_rate_percent from the latest sprint (same as Dashboard)
-    - critical_count: non-compliant items with status_category == 'done' (live)
-    - warning_count: non-compliant items with status_category in ['todo', 'in_progress'] (live)
-    - compliant_items / total_items: live WorkItem counts
+    Returns KPI summary stats for the Compliance page, all from live WorkItem counts:
+    - overall_health: compliant_items / total_items
+    - critical_count: one per failure on non-compliant items with status_category == 'done'
+    - warning_count: one per failure on non-compliant items in todo / in_progress
+    - compliant_items / total_items
     """
     permission_classes = [IsAuthenticated]
 
@@ -1353,28 +1359,6 @@ class ComplianceSummaryView(APIView):
         sprint_id = request.query_params.get('sprint_id')
         sprint_id = _valid_compliance_sprint(project_id, sprint_id)
 
-        # --- Overall Health: use SprintMetrics (same as Dashboard) ---
-        sprints_qs = SprintMetrics.objects.order_by('-sprint_end_date')
-        if project_id and project_id not in ['null', 'undefined', '']:
-            sprints_qs = sprints_qs.filter(project_id=project_id)
-        else:
-            sprints_qs = sprints_qs.filter(project__isnull=True)
-
-        if sprint_id and sprint_id not in ['null', 'undefined', '']:
-            # Match SprintMetrics by the Sprint's name
-            try:
-                sprint_obj = Sprint.objects.get(id=sprint_id)
-                sprint_metric = sprints_qs.filter(sprint_name=sprint_obj.name).first()
-            except Sprint.DoesNotExist:
-                sprint_metric = None
-        else:
-            # No sprint picked = several projects' latest sprints; no single SprintMetrics row
-            # covers that, so health comes from the live counts below.
-            sprint_metric = None
-
-        overall_health = round(sprint_metric.compliance_rate_percent, 1) if sprint_metric else None
-
-        
         story_filter = (Q(parent__isnull=True) | Q(parent__item_type__in=['epic', 'feature', 'portfolio'])) & ~Q(item_type__in=['epic', 'feature', 'portfolio']) & ~Q(item_type__iexact='bug')
 
         # --- Live violation counts from WorkItems (filtered by sprint, exclude subtasks and epics/features) ---
@@ -1403,14 +1387,9 @@ class ComplianceSummaryView(APIView):
             else:
                 warning_count += n
 
-        # Final health fallback: if SprintMetrics is stale or doesn't match the live count standard, 
-        # use the live calculation for the dashboard's "Overall Health" to prevent user confusion.
-        live_health = round((compliant / total * 100), 1) if total > 0 else 0
-        
-        # If the gap between stored metric and live data is large, trust the live data.
-        # This fixes the bug where health showed 7% while cards showed 79%.
-        if overall_health is None or abs(overall_health - live_health) > 5:
-            overall_health = live_health
+        # Same counts as the cards next to it. The SprintMetrics rollup was used when within 5 pts, so the
+        # card could disagree with its own total/compliant (61.9% shown for 6 of 10 compliant).
+        overall_health = round((compliant / total * 100), 1) if total > 0 else 0
 
         return Response({
             "overall_health": overall_health,

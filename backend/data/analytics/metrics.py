@@ -550,10 +550,25 @@ class MetricService:
             # Scope the fallback sprint list to this project too — otherwise it picks the
             # globally most recent 5 sprints, which may not include any of this project's sprints.
             sprints = sprints.filter(source_config_id__in=source_config_ids)
+        compliance_qs = total_items_qs
+        if project_id and sprint_names:
+            # Picked sprint(s) with no rollup row yet (e.g. the running sprint before its first rollup): count
+            # those sprints' stories the way populate_sprint_metrics does, not every item the project ever had.
+            picked = Sprint.objects.filter(name__in=sprint_names, source_config_id__in=source_config_ids)
+            in_picked = Q(pk__in=[])
+            stories = Q(pk__in=[])
+            for s in picked:
+                is_clickup = SourceConfiguration.objects.filter(id=s.source_config_id, source_type='clickup').exists()
+                top_level = Q(parent__isnull=True) if is_clickup else Q(parent__isnull=True) | Q(parent__item_type__in=['epic', 'feature', 'portfolio'])
+                in_picked |= in_sprint(s)
+                stories |= in_sprint(s) & top_level
+            total_items_qs = total_items_qs.filter(in_picked).distinct()
+            compliance_qs = total_items_qs.filter(stories).exclude(item_type__in=['epic', 'feature', 'portfolio']).exclude(item_type__iexact='bug')
+            sprints = picked
         sprints = sprints.order_by('-end_date')[:5]
 
-        total_count = total_items_qs.count()
-        compliant_count = total_items_qs.filter(dmt_compliant=True).count()
+        total_count = compliance_qs.count()
+        compliant_count = compliance_qs.filter(dmt_compliant=True).count()
         
         # Calculate dynamic average velocity if metrics missing
         dynamic_velocities = []
