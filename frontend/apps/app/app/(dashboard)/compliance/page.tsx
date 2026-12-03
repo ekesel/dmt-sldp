@@ -39,7 +39,7 @@ const FLAG_TYPE_LABELS: Record<string, string> = {
     'low_coverage': 'Coverage Below Threshold',
     'missing_pr_link': 'Missing PR Link',
     'missing_ci_evidence': 'CI Evidence Missing',
-    'missing_signoff': 'DMT Signoff Missing'
+    'missing_dmt_signoff': 'DMT Signoff Missing'
 };
 
 export default function CompliancePage() {
@@ -65,6 +65,15 @@ export default function CompliancePage() {
     const [pageSize, setPageSize] = useState<number>(paramPageSize ? Number(paramPageSize) : 10);
     const [totalPages, setTotalPages] = useState<number>(1);
     const [totalCount, setTotalCount] = useState<number>(0);
+    const [targetPage, setTargetPage] = useState<number | null | undefined>(undefined);
+    const [highlightedCardId, setHighlightedCardId] = useState<string | null>(null);
+    const autoNavigatedKeyRef = React.useRef<string | null>(null);
+    const manualPaginationRef = React.useRef<boolean>(false);
+
+    const handleManualPageChange = useCallback((updater: number | ((prev: number) => number)) => {
+        manualPaginationRef.current = true;
+        setCurrentPage(updater);
+    }, []);
 
     const toggleFilter = useCallback((f: 'critical' | 'warning') => {
         setActiveFilter(prev => prev === f ? null : f);
@@ -86,6 +95,7 @@ export default function CompliancePage() {
 
         setLoading(true);
         setSummaryLoading(true);
+        setTargetPage(undefined);
 
         // Always use workItemId if provided in URL to ensure the specific flag is fetched
         const effectiveWorkItemId = workItemId;
@@ -96,14 +106,17 @@ export default function CompliancePage() {
                         setFlags(res.data);
                         setTotalPages(res.total_pages || 1);
                         setTotalCount(res.total_count || res.data.length);
+                        setTargetPage(res.target_page !== undefined ? res.target_page : undefined);
                     } else if (Array.isArray(res)) {
                         setFlags(res);
                         setTotalPages(1);
                         setTotalCount(res.length);
+                        setTargetPage(undefined);
                     } else {
                         setFlags([]);
                         setTotalPages(1);
                         setTotalCount(0);
+                        setTargetPage(undefined);
                     }
                 }
             })
@@ -137,26 +150,63 @@ export default function CompliancePage() {
     useEffect(() => {
         setSelectedProjectId(paramProjectId ? Number(paramProjectId) : null);
         setSelectedSprintId(paramSprintId ? Number(paramSprintId) : null);
-        if (paramPage) setCurrentPage(Number(paramPage));
+        if (paramPage) {
+            setCurrentPage(Number(paramPage));
+        } else if (workItemId) {
+            setCurrentPage(1);
+        }
         if (paramPageSize) setPageSize(Number(paramPageSize));
         if (workItemId) {
             setActiveFilter(null);
         }
+        autoNavigatedKeyRef.current = null;
+        manualPaginationRef.current = false;
     }, [workItemId, paramProjectId, paramSprintId, paramPage, paramPageSize]);
 
-    // Scroll to specific work item if provided in URL
+    // Navigate to the page containing workItemId (if needed) and scroll/highlight the matching card
     useEffect(() => {
+        if (!workItemId || loading || manualPaginationRef.current) return;
+
+        const navKey = `${workItemId}|${selectedProjectId ?? ''}|${selectedSprintId ?? ''}|${pageSize}|${activeFilter ?? ''}`;
+        const strictFlag = flags.find(f => f.work_item_id?.toString() === workItemId);
+
+        if (!strictFlag && !paramPage && autoNavigatedKeyRef.current !== navKey) {
+            if (targetPage !== undefined) {
+                if (typeof targetPage === 'number' && targetPage >= 1 && targetPage <= totalPages && targetPage !== currentPage) {
+                    autoNavigatedKeyRef.current = navKey;
+                    setCurrentPage(targetPage);
+                    return;
+                }
+                autoNavigatedKeyRef.current = navKey;
+            } else if (currentPage < totalPages) {
+                setCurrentPage(prev => prev + 1);
+                return;
+            } else {
+                autoNavigatedKeyRef.current = navKey;
+            }
+        }
+
+        if (strictFlag) {
+            autoNavigatedKeyRef.current = navKey;
+        }
+
         let scrollTimer: number | null = null;
         let classRemovalTimer: number | null = null;
         let retryCount = 0;
 
+        const escapeSelectorValue = (value: string): string => {
+            if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+                return CSS.escape(value);
+            }
+            return value.replace(/[^a-zA-Z0-9_-]/g, '\\$&');
+        };
+
         const attemptScroll = () => {
             if (loading) return;
 
-            // First try strict match by workItemId
-            let targetFlag = flags.find(f => f.work_item_id?.toString() === workItemId);
+            let targetFlag = strictFlag;
 
-            // If strict match fails, try matching by notification title or message (case-insensitive and robust)
+            // Only run fuzzy title/message matching if strict work_item_id match failed after checking pages
             if (!targetFlag && (nTitle || nMessage)) {
                 const sanitize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
                 const sNTitle = sanitize(nTitle);
@@ -170,7 +220,6 @@ export default function CompliancePage() {
                 targetFlag = flags.find(matchFlag);
             }
 
-            // Also try to find by extracting any numbers from the notification title
             if (!targetFlag && nTitle) {
                 const numbersInTitle = nTitle.match(/\d+/g);
                 if (numbersInTitle) {
@@ -180,42 +229,40 @@ export default function CompliancePage() {
             }
 
             const searchId = targetFlag ? targetFlag.work_item_id : workItemId;
-            let element = document.getElementById(`work-item-${searchId}`);
-            if (!element) {
-                // Try finding by prefix
-                element = document.querySelector(`[id^="work-item-${searchId}"]`) as HTMLElement;
+            let element: HTMLElement | null = null;
+
+            if (targetFlag) {
+                element = document.getElementById(`work-item-${targetFlag.work_item_id}-${targetFlag.id}`);
             }
-            if (!element) {
-                // Try finding anywhere in id
-                element = document.querySelector(`[id*="${searchId}"]`) as HTMLElement;
+            if (!element && searchId) {
+                element = document.getElementById(`work-item-${searchId}`);
+            }
+            if (!element && searchId) {
+                // Include trailing '-' so prefix 'work-item-12-' never matches 'work-item-123-...'
+                element = document.querySelector(`[id^="work-item-${escapeSelectorValue(String(searchId))}-"]`) as HTMLElement | null;
             }
 
             if (element) {
-                console.log(`[Compliance] Element found for ${searchId}, scrolling...`);
-                element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                element.classList.add('!bg-accent/20', '!border-accent', 'ring-4', 'ring-accent/50', 'shadow-2xl', 'scale-[1.02]', 'transition-all', 'duration-500');
+                element.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+                setHighlightedCardId(element.id);
 
                 classRemovalTimer = window.setTimeout(() => {
-                    if (element) {
-                        element.classList.remove('!bg-accent/20', '!border-accent', 'ring-4', 'ring-accent/50', 'shadow-2xl', 'scale-[1.02]');
-                    }
+                    setHighlightedCardId((prev) => (prev === element?.id ? null : prev));
                 }, 4000);
-            } else if (retryCount < 6) { // Retry up to 6 times (3 seconds)
+            } else if (retryCount < 6) {
                 retryCount++;
-                console.log(`[Compliance] Element not found for ${searchId}, retrying (${retryCount}/6)...`);
                 scrollTimer = window.setTimeout(attemptScroll, 500);
             }
         };
 
-        if (workItemId && !loading) {
-            scrollTimer = window.setTimeout(attemptScroll, 500);
-        }
+        scrollTimer = window.setTimeout(attemptScroll, 500);
 
         return () => {
             if (scrollTimer) window.clearTimeout(scrollTimer);
             if (classRemovalTimer) window.clearTimeout(classRemovalTimer);
+            setHighlightedCardId(null);
         };
-    }, [loading, flags, workItemId, nTitle, nMessage]);
+    }, [loading, flags, workItemId, nTitle, nMessage, currentPage, totalPages, targetPage, paramPage, selectedProjectId, selectedSprintId, pageSize, activeFilter]);
 
     // When project changes, SprintSelector auto-selects latest sprint via onSelect callback
     const handleProjectChange = useCallback((projectId: number | null) => {
@@ -460,7 +507,7 @@ export default function CompliancePage() {
                             </button>
                         )}
                     </div>
-                    <div className="flex-1 md:min-h-0 overflow-y-auto space-y-2.5 pr-1 chart-scrollbar">
+                    <div className="flex-1 md:min-h-0 overflow-y-auto space-y-3 px-2.5 py-2 sm:px-3.5 sm:py-3 chart-scrollbar">
                         {loading ? (
                             <div className="flex flex-col gap-2.5">
                                 {[1, 2, 3].map(i => (
@@ -484,8 +531,14 @@ export default function CompliancePage() {
                                 </div>
                             )
                         ) : (() => {
-                            return flags.map((flag) => (
-                                <Card key={flag.id} id={`work-item-${flag.work_item_id}-${flag.id}`} className="p-3 sm:p-4 bg-card border-2 border-primary hover:ring-2 hover:ring-inset hover:ring-primary shadow-sm transition-all group rounded-xl">
+                            return flags.map((flag) => {
+                                const cardId = `work-item-${flag.work_item_id}-${flag.id}`;
+                                const isHighlighted = highlightedCardId === cardId;
+                                const cardClassName = isHighlighted
+                                    ? 'p-3 sm:p-4 bg-none bg-accent/20 border-2 border-accent ring-4 ring-accent/50 shadow-lg transition-all duration-500 group rounded-xl scroll-my-3'
+                                    : 'p-3 sm:p-4 bg-card border-2 border-primary hover:ring-2 hover:ring-inset hover:ring-primary shadow-sm transition-all group rounded-xl scroll-my-3';
+                                return (
+                                <Card key={flag.id} id={cardId} className={cardClassName}>
                                     <div className="space-y-2.5">
                                         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                                             <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider shrink-0 ${flag.severity === 'critical' ? 'bg-destructive text-destructive-foreground' : 'bg-warning text-warning-foreground'
@@ -540,7 +593,8 @@ export default function CompliancePage() {
                                         </div>
                                     </div>
                                 </Card>
-                            ));
+                                );
+                            });
                         })()}
                     </div>
                 </div>
@@ -569,7 +623,7 @@ export default function CompliancePage() {
                         </div>
                         <div className="flex items-center justify-center gap-1 w-full sm:w-auto flex-wrap">
                             <button
-                                onClick={() => setCurrentPage(1)}
+                                onClick={() => handleManualPageChange(1)}
                                 disabled={currentPage === 1}
                                 className="p-1 sm:p-1.5 bg-muted hover:bg-accent disabled:opacity-50 text-muted-foreground hover:text-foreground rounded-md transition cursor-pointer disabled:cursor-not-allowed"
                                 title="First Page"
@@ -577,7 +631,7 @@ export default function CompliancePage() {
                                 <ChevronsLeft size={14} />
                             </button>
                             <button
-                                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                                onClick={() => handleManualPageChange(p => Math.max(1, p - 1))}
                                 disabled={currentPage === 1}
                                 className="p-1 sm:p-1.5 bg-muted hover:bg-accent disabled:opacity-50 text-muted-foreground hover:text-foreground rounded-md transition cursor-pointer disabled:cursor-not-allowed"
                                 title="Previous Page"
@@ -597,7 +651,7 @@ export default function CompliancePage() {
                                     return (
                                         <button
                                             key={pageNum}
-                                            onClick={() => setCurrentPage(pageNum)}
+                                            onClick={() => handleManualPageChange(pageNum)}
                                             className={`min-w-[26px] sm:min-w-[28px] h-6 sm:h-7 px-1 sm:px-1.5 rounded-full flex items-center justify-center text-xs font-bold transition border cursor-pointer ${currentPage === pageNum ? 'bg-primary text-primary-foreground border-primary shadow-sm' : 'text-muted-foreground border-transparent hover:bg-muted hover:border-border'}`}
                                         >
                                             {pageNum}
@@ -608,7 +662,7 @@ export default function CompliancePage() {
                                     <>
                                         <span className="text-muted-foreground px-0.5 text-xs font-bold">...</span>
                                         <button
-                                            onClick={() => setCurrentPage(totalPages)}
+                                            onClick={() => handleManualPageChange(totalPages)}
                                             className="min-w-[26px] sm:min-w-[28px] h-6 sm:h-7 px-1 sm:px-1.5 rounded-full flex items-center justify-center text-xs font-bold text-muted-foreground border border-transparent hover:bg-muted hover:border-border transition cursor-pointer"
                                         >
                                             {totalPages}
@@ -618,7 +672,7 @@ export default function CompliancePage() {
                             </div>
 
                             <button
-                                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                                onClick={() => handleManualPageChange(p => Math.min(totalPages, p + 1))}
                                 disabled={currentPage === totalPages}
                                 className="p-1 sm:p-1.5 bg-muted hover:bg-accent disabled:opacity-50 text-muted-foreground hover:text-foreground rounded-md transition cursor-pointer disabled:cursor-not-allowed"
                                 title="Next Page"
@@ -626,7 +680,7 @@ export default function CompliancePage() {
                                 <ChevronRight size={14} />
                             </button>
                             <button
-                                onClick={() => setCurrentPage(totalPages)}
+                                onClick={() => handleManualPageChange(totalPages)}
                                 disabled={currentPage === totalPages}
                                 className="p-1 sm:p-1.5 bg-muted hover:bg-accent disabled:opacity-50 text-muted-foreground hover:text-foreground rounded-md transition cursor-pointer disabled:cursor-not-allowed"
                                 title="Last Page"

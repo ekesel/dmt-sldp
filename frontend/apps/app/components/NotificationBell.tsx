@@ -6,6 +6,37 @@ import { useNotifications } from '../hooks/useNotifications';
 import { formatDistanceToNow } from 'date-fns';
 import { useRouter } from 'next/navigation';
 import { DMTNotification } from '@dmt/api';
+const MANUAL_NOTIFICATION_TYPES = new Set(['qucik_update', 'info', 'success', 'warning', 'error']);
+
+function isManualMessageNotification(n: DMTNotification): boolean {
+    if (n.data?.post_id) {
+        return false;
+    }
+    if (n.notification_type === 'qucik_update') {
+        return true;
+    }
+    if (!MANUAL_NOTIFICATION_TYPES.has(n.notification_type || '')) {
+        return false;
+    }
+    if (n.sender_name !== undefined) {
+        return Boolean(n.sender_name || n.sender_id || n.data?.sender_name);
+    }
+    return Boolean(n.sender_id || n.data?.sender_name || n.user_name);
+}
+
+function getManualSenderName(n: DMTNotification): string {
+    if (n.sender_name) {
+        return n.sender_name;
+    }
+    if (typeof n.data?.sender_name === 'string' && n.data.sender_name) {
+        return n.data.sender_name;
+    }
+    if (n.sender_name === undefined && n.user_name) {
+        return n.user_name;
+    }
+    return '';
+}
+
 export function NotificationBell() {
     const [isOpen, setIsOpen] = useState(false);
     const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
@@ -13,30 +44,35 @@ export function NotificationBell() {
     const router = useRouter();
 
     const getNotificationLink = (n: DMTNotification) => {
-
         if (n.data?.post_id) {
             return `/newsfeed?post_id=${encodeURIComponent(String(n.data.post_id))}`;
         }
 
-        switch (n.notification_type) {
-            case 'compliance_failure':
-                if (n.data?.work_item_id || n.data?.project_id || n.data?.sprint_id) {
-                    const params = new URLSearchParams();
-                    if (n.data.work_item_id) params.append('work_item_id', n.data.work_item_id.toString());
-                    if (n.data.project_id) params.append('project_id', n.data.project_id.toString());
-                    if (n.data.sprint_id) params.append('sprint_id', n.data.sprint_id.toString());
-                    if (n.title) params.append('n_title', n.title);
-                    if (n.message) params.append('n_message', n.message);
-                    return `/compliance?${params.toString()}`;
-                }
-                return '/compliance';
-            case 'sprint_ending':
-                return '/sprint-analysis';
-            case 'ai_insight':
-                return '/metrics';
+        if (n.notification_type === 'compliance_failure') {
+            if (n.data?.work_item_id || n.data?.project_id || n.data?.sprint_id) {
+                const params = new URLSearchParams();
+                if (n.data.work_item_id) params.append('work_item_id', n.data.work_item_id.toString());
+                if (n.data.project_id) params.append('project_id', n.data.project_id.toString());
+                if (n.data.sprint_id) params.append('sprint_id', n.data.sprint_id.toString());
+                if (n.title) params.append('n_title', n.title);
+                if (n.message) params.append('n_message', n.message);
+                return `/compliance?${params.toString()}`;
+            }
+            return '/compliance';
+        }
 
-            case 'qucik_update':
-                return `/notifications/send?notification_id=${n.id}`;
+        if (isManualMessageNotification(n)) {
+            const params = new URLSearchParams();
+            params.set('notification_id', String(n.id));
+            params.set('open_chat', 'true');
+            if (n.sender_id) {
+                params.set('chat_user_id', String(n.sender_id));
+            }
+            const senderName = getManualSenderName(n);
+            if (senderName) {
+                params.set('chat_user_name', senderName);
+            }
+            return `/notifications/send?${params.toString()}`;
         }
 
         return null;
@@ -129,9 +165,8 @@ export function NotificationBell() {
                                             <div className="mt-0.5">{getIcon(n.notification_type)}</div>
                                             <div className="flex-1 min-w-0">
                                                 {(() => {
-                                                    const senderName = n.user_name || n.data?.sender_name;
-                                                    const isQuickUpdate = ['qucik_update', 'info', 'success', 'warning', 'error'].includes(n.notification_type || '') && !n.data?.post_id;
-                                                    if (senderName && isQuickUpdate) {
+                                                    const senderName = getManualSenderName(n);
+                                                    if (senderName && isManualMessageNotification(n)) {
                                                         return (
                                                             <p className={`text-xs font-bold mb-0.5 text-primary`}>
                                                                 {senderName}

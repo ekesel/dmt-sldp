@@ -927,6 +927,9 @@ export const activityLog = {
 export interface DMTNotification {
   id: string | number;
   user_name?: string;
+  sender_id?: number | null;
+  sender_name?: string;
+  other_user_id?: number | null;
   title?: string;
   message: string;
   notification_type: 'info' | 'success' | 'warning' | 'error' | 'qucik_update' | string;
@@ -940,7 +943,8 @@ export type Notification = DMTNotification;
 
 export const notifications = {
   list: () => get<DMTNotification[]>('/notifications/'),
-  quickUpdates: (params?: { page?: number; page_size?: number }) => get<any>('/notifications/quick-update/', params),
+  quickUpdates: (params?: { page?: number; page_size?: number; notification_id?: string | number }) =>
+    get<any>('/notifications/quick-update/', params),
   chatHistory: (userId: string | number, page: number = 1) => get<any>(`/notifications/chat-history/?user_id=${userId}&page=${page}`),
   markAsRead: (id: string | number) => post<{ status: string }>(`/notifications/${id}/mark-as-read/`),
   markAllAsRead: () => post<{ status: string }>('/notifications/mark-all-as-read/'),

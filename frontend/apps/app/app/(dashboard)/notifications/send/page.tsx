@@ -121,6 +121,7 @@ export default function SendNotificationPage() {
     const [loadingNotifications, setLoadingNotifications] = useState(true);
     const [page, setPage] = useState(1);
     const [totalPages, setTotalPages] = useState(1);
+    const [targetPage, setTargetPage] = useState<number | null | undefined>(undefined);
     const [highlightId, setHighlightId] = useState<string | null>(null);
     const [imageErrors, setImageErrors] = useState<Record<string, boolean>>({});
 
@@ -128,9 +129,27 @@ export default function SendNotificationPage() {
     const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
     const [loadingHistory, setLoadingHistory] = useState(false);
 
-
     const searchParams = useSearchParams();
+    const targetNotificationId = searchParams?.get('notification_id') || null;
+    const shouldOpenChat = searchParams?.get('open_chat') === 'true';
+    const paramChatUserId = searchParams?.get('chat_user_id') || null;
+    const paramChatUserName = searchParams?.get('chat_user_name') || null;
+
+    const autoNavigatedForRef = useRef<string | null>(null);
+    const openedChatForRef = useRef<string | null>(null);
+    const manualPageChangeRef = useRef<boolean>(false);
+
     const { client: socket } = useWebSocket();
+
+    useEffect(() => {
+        manualPageChangeRef.current = false;
+        autoNavigatedForRef.current = null;
+        openedChatForRef.current = null;
+        setTargetPage(undefined);
+        if (targetNotificationId) {
+            setPage(1);
+        }
+    }, [targetNotificationId, shouldOpenChat, paramChatUserId]);
 
     useEffect(() => {
         if (!socket) return;
@@ -139,7 +158,7 @@ export default function SendNotificationPage() {
             const data = payload.data || payload;
 
             if (['qucik_update', 'info', 'success', 'warning', 'error'].includes(data.notification_type || '') && !data.data?.post_id) {
-                fetchNotifications(page);
+                fetchNotifications(page, targetNotificationId);
             }
         };
 
@@ -148,34 +167,69 @@ export default function SendNotificationPage() {
             socket.off('notification_message', onNotification);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [socket, page]);
+    }, [socket, page, targetNotificationId]);
 
     useEffect(() => {
-        const id = searchParams.get('notification_id');
-        if (id && !loadingNotifications) {
-            const found = notifications.find(n => String(n.id) === id);
-            if (found) {
-                setHighlightId(String(id));
-                const scrollTimer = setTimeout(() => {
-                    const el = document.getElementById(`notification-${id}`);
-                    if (el) {
-                        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                    }
-                }, 300);
+        if (!shouldOpenChat || !paramChatUserId || !targetNotificationId) return;
+        if (openedChatForRef.current === targetNotificationId) return;
 
-                const highlightTimer = setTimeout(() => {
-                    setHighlightId(null);
-                }, 3000);
+        const parsedUserId = Number(paramChatUserId);
+        if (!Number.isFinite(parsedUserId)) return;
 
-                return () => {
-                    clearTimeout(scrollTimer);
-                    clearTimeout(highlightTimer);
-                };
-            } else if (page < totalPages) {
+        openedChatForRef.current = targetNotificationId;
+        void openChatWithUser(parsedUserId, paramChatUserName || 'User');
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [shouldOpenChat, paramChatUserId, paramChatUserName, targetNotificationId]);
+
+    useEffect(() => {
+        if (!targetNotificationId || loadingNotifications || manualPageChangeRef.current) return;
+
+        const found = notifications.find(n => String(n.id) === targetNotificationId);
+        if (found) {
+            autoNavigatedForRef.current = targetNotificationId;
+            setHighlightId(String(targetNotificationId));
+
+            if (shouldOpenChat && openedChatForRef.current !== targetNotificationId) {
+                const otherUserId = (found as DMTNotification & { other_user_id?: number; sender?: { id: number }; user?: { id: number } }).other_user_id
+                    || found.sender_id
+                    || (found as DMTNotification & { sender?: { id: number } }).sender?.id
+                    || (found as DMTNotification & { user?: { id: number } }).user?.id;
+                const senderName = found.user_name || found.sender_name || (typeof found.data?.sender_name === 'string' ? found.data.sender_name : '') || paramChatUserName || 'System';
+                if (otherUserId) {
+                    openedChatForRef.current = targetNotificationId;
+                    void openChatWithUser(otherUserId, senderName);
+                }
+            }
+
+            const scrollTimer = setTimeout(() => {
+                const el = document.getElementById(`notification-${targetNotificationId}`);
+                if (el) {
+                    el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+                }
+            }, 300);
+
+            const highlightTimer = setTimeout(() => {
+                setHighlightId(null);
+            }, 3000);
+
+            return () => {
+                clearTimeout(scrollTimer);
+                clearTimeout(highlightTimer);
+            };
+        }
+
+        if (autoNavigatedForRef.current !== targetNotificationId) {
+            if (typeof targetPage === 'number' && targetPage >= 1 && targetPage <= totalPages && targetPage !== page) {
+                autoNavigatedForRef.current = targetNotificationId;
+                setPage(targetPage);
+            } else if (targetPage === undefined && page < totalPages) {
                 setPage(prev => prev + 1);
+            } else {
+                autoNavigatedForRef.current = targetNotificationId;
             }
         }
-    }, [searchParams, notifications, loadingNotifications, page, totalPages]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [targetNotificationId, shouldOpenChat, paramChatUserName, notifications, loadingNotifications, page, totalPages, targetPage]);
 
     useEffect(() => {
         apiUsers.list()
@@ -195,25 +249,33 @@ export default function SendNotificationPage() {
     }, []);
 
     useEffect(() => {
-        fetchNotifications(page);
-    }, [page]);
+        fetchNotifications(page, targetNotificationId);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [page, targetNotificationId]);
 
-    const fetchNotifications = async (currentPage = 1) => {
+    const fetchNotifications = async (currentPage = 1, focusNotificationId: string | null = targetNotificationId) => {
         const seq = ++fetchSeq.current;
         setLoadingNotifications(true);
         try {
-            const response = await apiNotifications.quickUpdates({ page: currentPage, page_size: 10 });
+            const response = await apiNotifications.quickUpdates({
+                page: currentPage,
+                page_size: 10,
+                ...(focusNotificationId ? { notification_id: focusNotificationId } : {}),
+            });
             if (seq !== fetchSeq.current) return; // Ignore if a newer request has started or component unmounted
 
             if (response.data && Array.isArray(response.data)) {
                 setNotifications(response.data);
-                setTotalPages(1);
+                setTotalPages(Math.max(1, response.pagination?.total_pages ?? 1));
+                setTargetPage(response.pagination?.target_page !== undefined ? response.pagination.target_page : undefined);
             } else if (response.data && response.data.results) {
                 setNotifications(response.data.results);
                 setTotalPages(Math.max(1, Math.ceil(response.data.count / 10)));
+                setTargetPage(undefined);
             } else {
                 setNotifications([]);
                 setTotalPages(1);
+                setTargetPage(undefined);
             }
         } catch (err) {
             if (seq !== fetchSeq.current) return;
@@ -225,13 +287,7 @@ export default function SendNotificationPage() {
         }
     };
 
-    const handleProfileClick = async (n: DMTNotification & { other_user_id?: number; sender?: { id: number }; user?: { id: number } }, senderName: string) => {
-        const otherUserId = n.other_user_id || n.sender?.id || n.user?.id;
-        if (!otherUserId) {
-            toast.error('Could not identify user for chat history.');
-            return;
-        }
-
+    const openChatWithUser = async (otherUserId: number, senderName: string) => {
         const seq = ++chatReqRef.current;
         setChatHistoryModal({ isOpen: true, other_user_id: otherUserId, user_name: senderName });
         setLoadingHistory(true);
@@ -255,6 +311,15 @@ export default function SendNotificationPage() {
                 setLoadingHistory(false);
             }
         }
+    };
+
+    const handleProfileClick = async (n: DMTNotification & { other_user_id?: number; sender?: { id: number }; user?: { id: number } }, senderName: string) => {
+        const otherUserId = n.other_user_id || n.sender_id || n.sender?.id || n.user?.id;
+        if (!otherUserId) {
+            toast.error('Could not identify user for chat history.');
+            return;
+        }
+        await openChatWithUser(otherUserId, senderName);
     };
 
 
@@ -711,7 +776,10 @@ export default function SendNotificationPage() {
                             {totalPages > 1 && (
                                 <div className="px-3 sm:px-4 py-2 border-t border-gray-100 flex items-center justify-between bg-gray-50/80 shrink-0">
                                     <button
-                                        onClick={() => setPage(p => Math.max(1, p - 1))}
+                                        onClick={() => {
+                                            manualPageChangeRef.current = true;
+                                            setPage(p => Math.max(1, p - 1));
+                                        }}
                                         disabled={page === 1}
                                         className="px-2.5 sm:px-3 py-1 sm:py-1.5 text-xs font-semibold bg-white border border-gray-200 rounded shadow-sm text-gray-700 hover:bg-gray-50 hover:text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                     >
@@ -721,7 +789,10 @@ export default function SendNotificationPage() {
                                         Page <span className="font-bold text-gray-700">{page}</span> of <span className="font-bold text-gray-700">{totalPages}</span>
                                     </span>
                                     <button
-                                        onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                                        onClick={() => {
+                                            manualPageChangeRef.current = true;
+                                            setPage(p => Math.min(totalPages, p + 1));
+                                        }}
                                         disabled={page >= totalPages}
                                         className="px-2.5 sm:px-3 py-1 sm:py-1.5 text-xs font-semibold bg-white border border-gray-200 rounded shadow-sm text-gray-700 hover:bg-gray-50 hover:text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                                     >
