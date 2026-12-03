@@ -198,6 +198,35 @@ class ComplianceAllProjectsTest(TenantTestCase):
         self.assertEqual(self.get(ComplianceSummaryView, {'sprint_id': p2_sprint.id}),
                          self.get(ComplianceSummaryView))  # All Projects ignores a leftover sprint
 
+    def test_default_sprint_skips_future_sprints(self):
+        # The next sprint is often created ahead of time; it has the latest end date but no work yet.
+        from configuration.models import SourceConfiguration
+        from data.models import Sprint
+        from data.views import ComplianceSummaryView
+        now = timezone.now()
+        Sprint.objects.create(external_id='P1-next', source_config_id=SourceConfiguration.objects.get(name='J').id,
+                              name='P1-next', start_date=now + timedelta(days=5), end_date=now + timedelta(days=19))
+        data = self.get(ComplianceSummaryView, {'project_id': self.p1.id})
+        self.assertEqual((data['total_items'], data['compliant_items']), (3, 2))  # still P1-new
+
+    def test_health_matches_its_own_counts_even_near_the_rollup(self):
+        # A rollup within 5 pts of the live count used to win, so the card disagreed with total/compliant.
+        from data.models import Sprint, SprintMetrics
+        from data.views import ComplianceSummaryView
+        p1_new = Sprint.objects.get(name='P1-new')
+        SprintMetrics.objects.create(project=self.p1, sprint_name='P1-new', sprint_start_date=p1_new.start_date.date(),
+                                     sprint_end_date=p1_new.end_date.date(), total_items=10, compliant_items=7,
+                                     compliance_rate_percent=70.0)
+        data = self.get(ComplianceSummaryView, {'project_id': self.p1.id, 'sprint_id': p1_new.id})
+        self.assertEqual((data['total_items'], data['compliant_items']), (3, 2))
+        self.assertEqual(data['overall_health'], 66.7)
+
+    def test_dashboard_picked_sprint_without_rollup_counts_that_sprint(self):
+        # No SprintMetrics row yet for the picked sprint: was the project's all-time rate (2 of 4 = 50%).
+        from data.analytics.metrics import MetricService
+        summary = MetricService.get_dashboard_summary(str(self.p1.id), sprint_names=['P1-new'])
+        self.assertAlmostEqual(summary['compliance_rate'], 2 / 3 * 100, places=2)
+
 class IdentityMergeRelinksUserTest(TenantTestCase):
     """Bug 10570: merging a client email into the real one also moves items off the client-email user."""
 
