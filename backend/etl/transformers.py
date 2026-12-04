@@ -142,6 +142,10 @@ class ComplianceEngine:
         if not ac_quality or ac_quality == 'incomplete':
             failures.append('missing_ac_quality')
 
+        # Sources that forbid AI (e.g. OCS): AI use needs an AI Exception, and an AI Exception needs the
+        # AI use reported. Checked at every stage; computed by the connector (BaseConnector._ai_flags).
+        failures.extend(work_item_data.get('ai_flags') or [])
+
         if is_todo:
             # Only AC Quality checked at todo stage
             return len(failures) == 0, failures

@@ -5,7 +5,9 @@ from django.utils import timezone
 from .models import SourceConfiguration
 from etl.factory import ConnectorFactory
 from django_tenants.utils import schema_context
-from data.tasks import update_all_sprint_metrics
+from data.tasks import rollup_pr_ai_usage, update_all_sprint_metrics
+
+GIT_SOURCE_TYPES = ('github', 'azure_devops', 'azure_devops_git')
 import logging
 
 logger = logging.getLogger(__name__)
@@ -88,6 +90,13 @@ def perform_sync_task(self, source_id: int):
         # 4. Backfill PM / Tech Lead names to items missing them
         with schema_context(source.project.tenant.schema_name):
             _backfill_pm_tech_lead(source_id)
+            # Git sources analyze PR diffs during sync; carry that AI % onto the project's work items
+            # (the OCS AI rule reads it). ponytail: board items synced earlier pick it up next sync.
+            if source.source_type in GIT_SOURCE_TYPES:
+                try:
+                    rollup_pr_ai_usage(source.project_id)
+                except Exception:  # the sync itself succeeded; don't report it as failed
+                    logger.exception(f"PR AI rollup failed for source {source_id}")
 
         # 5. Success
         source.last_sync_status = 'success'

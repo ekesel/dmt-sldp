@@ -1154,7 +1154,8 @@ class ComplianceFlagListView(APIView):
         }
 
         _AC_VIOLATIONS = {'missing_ac_quality'}
-        _TECH_VIOLATIONS = {'missing_pr_link', 'unit_testing_not_done', 'missing_dmt_signoff'}
+        _TECH_VIOLATIONS = {'missing_pr_link', 'unit_testing_not_done', 'missing_dmt_signoff', 'ai_used_without_exception',
+                            'ai_usage_not_reported'}
 
         # Helper to get assignee names
         # Testers don't own code-level violations (PR link, unit tests, DMT signoff): leave them off those flags.

@@ -10,6 +10,8 @@ FLAG_LABELS = {
     'missing_pr_link': 'Missing PR Link',
     'unit_testing_not_done': 'Unit Testing Not Done',
     'missing_dmt_signoff': 'DMT Signoff Missing',
+    'ai_used_without_exception': 'AI Used Without Exception',
+    'ai_usage_not_reported': 'AI Usage Not Reported',
 }
 
 # Same rows the Compliance screen lists: root stories (incl. under an epic), no bugs/epics/sub-tasks.
@@ -33,7 +35,8 @@ def _open_episode(item):
 
 
 # Code-level flags a tester doesn't own (same split as ComplianceFlagListView).
-TECH_FLAGS = {'missing_pr_link', 'unit_testing_not_done', 'missing_dmt_signoff'}
+TECH_FLAGS = {'missing_pr_link', 'unit_testing_not_done', 'missing_dmt_signoff', 'ai_used_without_exception',
+              'ai_usage_not_reported'}
 
 
 def _recipients(tenant):
