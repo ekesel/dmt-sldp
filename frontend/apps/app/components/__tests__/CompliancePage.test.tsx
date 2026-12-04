@@ -115,6 +115,25 @@ describe('CompliancePage Notification Navigation and Labels', () => {
         expect(targetCard?.parentElement?.className).toContain('px-2.5');
         expect(targetCard?.parentElement?.className).toContain('py-2');
         expect(targetCard?.scrollIntoView).toHaveBeenCalled();
+
+        // Wait for highlight to clear after 4 seconds, then simulate re-clicking the same read notification
+        await act(async () => {
+            vi.advanceTimersByTime(4100);
+        });
+        expect(document.getElementById('work-item-12-12-missing_dmt_signoff')?.classList.contains('ring-4')).toBe(false);
+
+        await act(async () => {
+            window.dispatchEvent(
+                new CustomEvent('dmt:notification-focus', {
+                    detail: { link: '/compliance?work_item_id=12', workItemId: 12 },
+                })
+            );
+        });
+        await act(async () => {
+            vi.advanceTimersByTime(600);
+        });
+
+        expect(document.getElementById('work-item-12-12-missing_dmt_signoff')?.classList.contains('ring-4')).toBe(true);
     });
 
     it('automatically navigates to another page when the target work item exists there', async () => {
@@ -171,6 +190,10 @@ describe('CompliancePage Notification Navigation and Labels', () => {
             render(<CompliancePage />);
         });
 
+        // While page 1 resolves without the target item and transitions to page 2,
+        // the locating loader stays visible without flickering page 1 items.
+        expect(screen.queryByText('Page 1 Item')).toBeNull();
+
         await act(async () => {
             await Promise.resolve();
         });
@@ -179,9 +202,92 @@ describe('CompliancePage Notification Navigation and Labels', () => {
             vi.advanceTimersByTime(600);
         });
 
+        expect(screen.queryByText('Locating compliance violation...')).toBeNull();
         expect(screen.getByText('Page 2 Target Item')).toBeDefined();
         const targetCard = document.getElementById('work-item-42-42-missing_dmt_signoff');
         expect(targetCard?.classList.contains('ring-4')).toBe(true);
         expect(targetCard?.scrollIntoView).toHaveBeenCalled();
+    });
+
+    it('highlights a new unread notification target when navigating from an already-loaded compliance page', async () => {
+        (useSearchParams as ReturnType<typeof vi.fn>).mockReturnValue(
+            new URLSearchParams('work_item_id=12')
+        );
+
+        (compliance.listFlags as ReturnType<typeof vi.fn>).mockImplementation(
+            (_projectId, _sprintId, requestedWorkItemId) => {
+                if (requestedWorkItemId === '42') {
+                    return Promise.resolve({
+                        data: [
+                            {
+                                id: '42-missing_dmt_signoff',
+                                work_item_id: '42',
+                                work_item_title: 'Unread Violation Story',
+                                flag_type: 'missing_dmt_signoff',
+                                severity: 'critical',
+                                created_at: '2026-11-01T10:00:00Z',
+                                project_name: 'Alpha',
+                                assignee_name: 'Dev B',
+                                assignee_names: ['Dev B'],
+                                responsible_role: 'Tech Lead',
+                                responsible_name: 'Lead B',
+                            },
+                        ],
+                        total_pages: 1,
+                        total_count: 1,
+                    });
+                }
+
+                return Promise.resolve({
+                    data: [
+                        {
+                            id: '12-missing_pr_link',
+                            work_item_id: '12',
+                            work_item_title: 'Previously Viewed Story',
+                            flag_type: 'missing_pr_link',
+                            severity: 'warning',
+                            created_at: '2026-11-01T10:00:00Z',
+                            project_name: 'Alpha',
+                            assignee_name: 'Dev A',
+                            assignee_names: ['Dev A'],
+                            responsible_role: null,
+                            responsible_name: null,
+                        },
+                    ],
+                    total_pages: 1,
+                    total_count: 1,
+                });
+            }
+        );
+
+        const { rerender } = await act(async () => render(<CompliancePage />));
+
+        await act(async () => {
+            vi.advanceTimersByTime(600);
+        });
+        expect(document.getElementById('work-item-12-12-missing_pr_link')?.classList.contains('ring-4')).toBe(true);
+
+        // Simulate clicking an unread notification while already on /compliance
+        (useSearchParams as ReturnType<typeof vi.fn>).mockReturnValue(
+            new URLSearchParams('work_item_id=42')
+        );
+
+        await act(async () => {
+            rerender(<CompliancePage />);
+        });
+
+        await act(async () => {
+            await Promise.resolve();
+        });
+
+        await act(async () => {
+            vi.advanceTimersByTime(600);
+        });
+
+        expect(screen.queryByText('Locating compliance violation...')).toBeNull();
+        expect(screen.getByText('Unread Violation Story')).toBeDefined();
+        const unreadTargetCard = document.getElementById('work-item-42-42-missing_dmt_signoff');
+        expect(unreadTargetCard?.classList.contains('ring-4')).toBe(true);
+        expect(unreadTargetCard?.scrollIntoView).toHaveBeenCalled();
     });
 });

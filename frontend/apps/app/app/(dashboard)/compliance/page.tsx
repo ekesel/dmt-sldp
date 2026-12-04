@@ -67,11 +67,43 @@ export default function CompliancePage() {
     const [totalCount, setTotalCount] = useState<number>(0);
     const [targetPage, setTargetPage] = useState<number | null | undefined>(undefined);
     const [highlightedCardId, setHighlightedCardId] = useState<string | null>(null);
+    const [isLocatingItem, setIsLocatingItem] = useState<boolean>(Boolean(workItemId && !paramPage));
+    const [focusTrigger, setFocusTrigger] = useState<number>(0);
+    const [loadedQueryKey, setLoadedQueryKey] = useState<string>('');
     const autoNavigatedKeyRef = React.useRef<string | null>(null);
     const manualPaginationRef = React.useRef<boolean>(false);
+    const highlightTimerRef = React.useRef<number | null>(null);
+
+    const clearCardHighlight = useCallback(() => {
+        if (highlightTimerRef.current !== null) {
+            window.clearTimeout(highlightTimerRef.current);
+            highlightTimerRef.current = null;
+        }
+        setHighlightedCardId(null);
+    }, []);
+
+    const triggerCardHighlight = useCallback((cardId: string) => {
+        if (highlightTimerRef.current !== null) {
+            window.clearTimeout(highlightTimerRef.current);
+        }
+        setHighlightedCardId(cardId);
+        highlightTimerRef.current = window.setTimeout(() => {
+            highlightTimerRef.current = null;
+            setHighlightedCardId((prev) => (prev === cardId ? null : prev));
+        }, 4000);
+    }, []);
+
+    useEffect(() => {
+        return () => {
+            if (highlightTimerRef.current !== null) {
+                window.clearTimeout(highlightTimerRef.current);
+            }
+        };
+    }, []);
 
     const handleManualPageChange = useCallback((updater: number | ((prev: number) => number)) => {
         manualPaginationRef.current = true;
+        setIsLocatingItem(false);
         setCurrentPage(updater);
     }, []);
 
@@ -89,12 +121,30 @@ export default function CompliancePage() {
     }, []);
 
     const requestCounter = React.useRef(0);
+    const summaryRequestCounter = React.useRef(0);
+
+    const fetchSummary = useCallback((projectId: number | null, sprintId: number | null) => {
+        const currentSummaryRequestId = ++summaryRequestCounter.current;
+        setSummaryLoading(true);
+
+        compliance.getSummary(projectId, sprintId)
+            .then(data => {
+                if (summaryRequestCounter.current === currentSummaryRequestId) setSummary(data);
+            })
+            .catch(err => {
+                console.error("Failed to fetch compliance summary:", err);
+                toast.error("Failed to load compliance summary");
+            })
+            .finally(() => {
+                if (summaryRequestCounter.current === currentSummaryRequestId) setSummaryLoading(false);
+            });
+    }, []);
 
     const fetchData = useCallback((projectId: number | null, sprintId: number | null, workItemId: string | null = null, page: number = 1, pageSize: number = 10, severity: 'critical' | 'warning' | null = null) => {
+        const queryKey = `${projectId ?? ''}|${sprintId ?? ''}|${workItemId ?? ''}|${page}|${pageSize}|${severity ?? ''}`;
         const currentRequestId = ++requestCounter.current;
 
         setLoading(true);
-        setSummaryLoading(true);
         setTargetPage(undefined);
 
         // Always use workItemId if provided in URL to ensure the specific flag is fetched
@@ -118,34 +168,55 @@ export default function CompliancePage() {
                         setTotalCount(0);
                         setTargetPage(undefined);
                     }
+                    setLoadedQueryKey(queryKey);
                 }
             })
             .catch(err => {
                 console.error("Failed to fetch compliance flags:", err);
                 toast.error("Failed to load compliance flags");
+                if (requestCounter.current === currentRequestId) {
+                    setLoadedQueryKey(queryKey);
+                }
             })
             .finally(() => {
                 if (requestCounter.current === currentRequestId) setLoading(false);
             });
-
-        compliance.getSummary(projectId, sprintId)
-            .then(data => {
-                if (requestCounter.current === currentRequestId) setSummary(data);
-            })
-            .catch(err => {
-                console.error("Failed to fetch compliance summary:", err);
-                toast.error("Failed to load compliance summary");
-            })
-            .finally(() => {
-                if (requestCounter.current === currentRequestId) setSummaryLoading(false);
-            });
-
     }, []);
 
-    // Refetch whenever project, sprint, activeFilter, page, or page size changes
+    const expectedQueryKey = `${selectedProjectId ?? ''}|${selectedSprintId ?? ''}|${workItemId ?? ''}|${currentPage}|${pageSize}|${activeFilter ?? ''}`;
+    const isPendingWorkItemSwitch = Boolean(workItemId && !paramPage && loadedQueryKey.split('|')[2] !== workItemId);
+
+    // Fetch KPI summary only when project or sprint changes (avoids KPI card flicker while paginating)
+    useEffect(() => {
+        fetchSummary(selectedProjectId, selectedSprintId);
+    }, [selectedProjectId, selectedSprintId, fetchSummary]);
+
+    // Refetch flags whenever project, sprint, activeFilter, page, or page size changes
     useEffect(() => {
         fetchData(selectedProjectId, selectedSprintId, workItemId, currentPage, pageSize, activeFilter);
     }, [selectedProjectId, selectedSprintId, workItemId, currentPage, pageSize, activeFilter, fetchData]);
+
+    useEffect(() => {
+        const handleNotificationFocus = (event: Event) => {
+            const customEvent = event as CustomEvent<{ link?: string }>;
+            if (customEvent.detail?.link?.startsWith('/compliance')) {
+                manualPaginationRef.current = false;
+                autoNavigatedKeyRef.current = null;
+                clearCardHighlight();
+                const hasTargetOnCurrentPage = workItemId
+                    ? flags.some((f) => f.work_item_id?.toString() === workItemId)
+                    : false;
+                if (workItemId && !paramPage && !hasTargetOnCurrentPage && currentPage !== 1) {
+                    setIsLocatingItem(true);
+                    setCurrentPage(1);
+                }
+                setFocusTrigger((prev) => prev + 1);
+            }
+        };
+
+        window.addEventListener('dmt:notification-focus', handleNotificationFocus);
+        return () => window.removeEventListener('dmt:notification-focus', handleNotificationFocus);
+    }, [clearCardHighlight, workItemId, paramPage, flags, currentPage]);
 
     useEffect(() => {
         setSelectedProjectId(paramProjectId ? Number(paramProjectId) : null);
@@ -159,13 +230,19 @@ export default function CompliancePage() {
         if (workItemId) {
             setActiveFilter(null);
         }
+        clearCardHighlight();
         autoNavigatedKeyRef.current = null;
         manualPaginationRef.current = false;
-    }, [workItemId, paramProjectId, paramSprintId, paramPage, paramPageSize]);
+        setIsLocatingItem(Boolean(workItemId && !paramPage));
+    }, [workItemId, paramProjectId, paramSprintId, paramPage, paramPageSize, clearCardHighlight]);
 
     // Navigate to the page containing workItemId (if needed) and scroll/highlight the matching card
     useEffect(() => {
-        if (!workItemId || loading || manualPaginationRef.current) return;
+        if (!workItemId || manualPaginationRef.current) {
+            setIsLocatingItem(false);
+            return;
+        }
+        if (loading || loadedQueryKey !== expectedQueryKey) return;
 
         const navKey = `${workItemId}|${selectedProjectId ?? ''}|${selectedSprintId ?? ''}|${pageSize}|${activeFilter ?? ''}`;
         const strictFlag = flags.find(f => f.work_item_id?.toString() === workItemId);
@@ -174,11 +251,13 @@ export default function CompliancePage() {
             if (targetPage !== undefined) {
                 if (typeof targetPage === 'number' && targetPage >= 1 && targetPage <= totalPages && targetPage !== currentPage) {
                     autoNavigatedKeyRef.current = navKey;
+                    setIsLocatingItem(true);
                     setCurrentPage(targetPage);
                     return;
                 }
                 autoNavigatedKeyRef.current = navKey;
             } else if (currentPage < totalPages) {
+                setIsLocatingItem(true);
                 setCurrentPage(prev => prev + 1);
                 return;
             } else {
@@ -189,9 +268,9 @@ export default function CompliancePage() {
         if (strictFlag) {
             autoNavigatedKeyRef.current = navKey;
         }
+        setIsLocatingItem(false);
 
         let scrollTimer: number | null = null;
-        let classRemovalTimer: number | null = null;
         let retryCount = 0;
 
         const escapeSelectorValue = (value: string): string => {
@@ -244,11 +323,7 @@ export default function CompliancePage() {
 
             if (element) {
                 element.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-                setHighlightedCardId(element.id);
-
-                classRemovalTimer = window.setTimeout(() => {
-                    setHighlightedCardId((prev) => (prev === element?.id ? null : prev));
-                }, 4000);
+                triggerCardHighlight(element.id);
             } else if (retryCount < 6) {
                 retryCount++;
                 scrollTimer = window.setTimeout(attemptScroll, 500);
@@ -259,10 +334,8 @@ export default function CompliancePage() {
 
         return () => {
             if (scrollTimer) window.clearTimeout(scrollTimer);
-            if (classRemovalTimer) window.clearTimeout(classRemovalTimer);
-            setHighlightedCardId(null);
         };
-    }, [loading, flags, workItemId, nTitle, nMessage, currentPage, totalPages, targetPage, paramPage, selectedProjectId, selectedSprintId, pageSize, activeFilter]);
+    }, [loading, loadedQueryKey, expectedQueryKey, flags, workItemId, nTitle, nMessage, currentPage, totalPages, targetPage, paramPage, selectedProjectId, selectedSprintId, pageSize, activeFilter, focusTrigger, triggerCardHighlight]);
 
     // When project changes, SprintSelector auto-selects latest sprint via onSelect callback
     const handleProjectChange = useCallback((projectId: number | null) => {
@@ -508,8 +581,14 @@ export default function CompliancePage() {
                         )}
                     </div>
                     <div className="flex-1 md:min-h-0 overflow-y-auto space-y-3 px-2.5 py-2 sm:px-3.5 sm:py-3 chart-scrollbar">
-                        {loading ? (
+                        {loading || isLocatingItem || isPendingWorkItemSwitch ? (
                             <div className="flex flex-col gap-2.5">
+                                {(isLocatingItem || isPendingWorkItemSwitch) && (
+                                    <div className="flex items-center justify-center gap-2.5 py-3 px-4 rounded-xl bg-primary/5 border border-primary/20 text-primary text-xs sm:text-sm font-semibold">
+                                        <div className="w-4 h-4 rounded-full border-2 border-primary/30 border-t-primary animate-spin shrink-0" />
+                                        <span>Locating compliance violation...</span>
+                                    </div>
+                                )}
                                 {[1, 2, 3].map(i => (
                                     <div key={i} className="h-20 w-full bg-muted border border-border rounded-xl animate-pulse" />
                                 ))}
@@ -600,7 +679,7 @@ export default function CompliancePage() {
                 </div>
 
                 {/* Pagination Controls */}
-                {!loading && (totalPages > 1 || totalCount > 10) && (
+                {!loading && !isLocatingItem && !isPendingWorkItemSwitch && (totalPages > 1 || totalCount > 10) && (
                     <div className="flex flex-col sm:flex-row items-center justify-between gap-3 py-2.5 px-3 sm:px-4 bg-card border border-border rounded-xl shadow-sm shrink-0 mt-1">
                         <div className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto text-xs">
                             <span className="text-muted-foreground shrink-0">Rows per page</span>

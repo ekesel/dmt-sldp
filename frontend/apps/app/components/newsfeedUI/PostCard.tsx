@@ -55,6 +55,19 @@ const PostCard = ({
   const displayCommentCount = totalComments || initialComments;
 
   const isEdited = updated_at && created_at && new Date(updated_at).getTime() - new Date(created_at).getTime() > 1000;
+  const [focusTrigger, setFocusTrigger] = useState(0);
+
+  useEffect(() => {
+    const handleNotificationFocus = (event: Event) => {
+      const customEvent = event as CustomEvent<{ postId?: string | number }>;
+      if (customEvent.detail?.postId !== undefined && Number(customEvent.detail.postId) === post.post_id) {
+        setFocusTrigger((prev) => prev + 1);
+      }
+    };
+
+    window.addEventListener("dmt:notification-focus", handleNotificationFocus);
+    return () => window.removeEventListener("dmt:notification-focus", handleNotificationFocus);
+  }, [post.post_id]);
 
   useEffect(() => {
     let timeoutId: number | null = null;
@@ -71,7 +84,7 @@ const PostCard = ({
         timeoutId = window.setTimeout(() => {
           const element = document.getElementById(`post-${post.post_id}`);
           if (element) {
-            element.scrollIntoView({ behavior: "smooth", block: "center" });
+            element.scrollIntoView?.({ behavior: "smooth", block: "center" });
 
             if (targetPostId) {
               element.classList.add('ring-4', 'ring-accent', 'shadow-2xl');
@@ -92,7 +105,7 @@ const PostCard = ({
         window.clearTimeout(innerTimeoutId);
       }
     };
-  }, [post.post_id, searchParams]);
+  }, [post.post_id, searchParams, focusTrigger]);
 
   return (
     <div

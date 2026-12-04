@@ -71,8 +71,20 @@ const NewsfeedPage = () => {
         setEditingPost(null);
     };
 
+    const hasFoundTargetPost = targetPostId !== null && posts.some((p) => p.post_id === targetPostId);
+    const isLocatingPost = targetPostId !== null && !hasFoundTargetPost && (loading || hasNextPage);
+
     if (loading && posts.length === 0) {
         return <div className="min-h-full flex items-center justify-center text-muted-foreground py-20">Loading feed...</div>;
+    }
+
+    if (isLocatingPost) {
+        return (
+            <div className="min-h-full flex flex-col items-center justify-center gap-3 text-muted-foreground py-20">
+                <div className="w-7 h-7 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
+                <span className="text-sm font-medium">Locating post...</span>
+            </div>
+        );
     }
 
     return (
