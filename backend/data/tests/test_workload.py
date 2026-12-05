@@ -585,7 +585,7 @@ class TeamWorkloadWindowTest(TenantTestCase):
         self.assertEqual((rows['half@x.test']['ideal_min'], rows['half@x.test']['ideal_max']), (2, 2))  # 0.5 capacity: ceil 1.5 .. ceil 3 - 1
         self.assertEqual((rows['both@x.test']['ideal_min'], rows['both@x.test']['ideal_max']), (4, 5))  # 2 + 2 .. 3 + 3 - 1
         self.assertEqual(rows['both@x.test']['workload_status'], 'Overloaded')  # 6 items = overload
-        self.assertEqual(rows['both@x.test']['workload_note'], 'Ideal 4–5 tasks · has 6')
+        self.assertEqual(rows['both@x.test']['workload_note'], '6 tasks · ideal 4–5')
         self.assertEqual(rows['both@x.test']['allocation_note'], 'X 50% · Y 50%')
 
     def test_all_projects_skips_project_without_allocation(self):
@@ -607,10 +607,10 @@ class TeamWorkloadWindowTest(TenantTestCase):
         self.assertEqual(rows['dev@x.test']['workload_status'], 'Overloaded')  # 6 items vs 2-2
         self.assertEqual(rows['free@x.test']['capacity'], 1.0)
         self.assertEqual(rows['dev@x.test']['allocations'], [{'project_id': x.id, 'project': 'X', 'percent': 50}])
-        self.assertEqual(rows['dev@x.test']['allocation_note'], 'X 50% · 50% unallocated')
+        self.assertEqual(rows['dev@x.test']['allocation_note'], 'X 50%')
         self.assertFalse(rows['dev@x.test']['has_allocation'])
         self.assertEqual(rows['dev@x.test']['allocation_warning'], 'Only 50% allocated. Workload status may not be accurate.')
-        self.assertEqual(rows['free@x.test']['allocation_note'], 'No allocation set (counted at 100%)')
+        self.assertEqual(rows['free@x.test']['allocation_note'], 'Counted at 100%')
         self.assertFalse(rows['free@x.test']['has_allocation'])
         self.assertEqual(rows['free@x.test']['allocation_warning'],
                          'No allocation set (counted at 100%). Workload status may not be accurate.')
@@ -626,8 +626,8 @@ class TeamWorkloadWindowTest(TenantTestCase):
         self.allocate('dev@x.test', ocs, 80)
         self.allocate('dev@x.test', dmt, 10)
         row = self.get({'project_id': str(ocs.id)})['dev@x.test']
-        self.assertEqual(row['workload_note'], 'Ideal 3–4 tasks · has 10')
-        self.assertEqual(row['allocation_note'], 'OCS 80% · DMT 10% · 10% unallocated')
+        self.assertEqual(row['workload_note'], '10 tasks · ideal 3–4')
+        self.assertEqual(row['allocation_note'], '80% on OCS')  # the share the capacity used; other projects are not its reason
         self.assertEqual([a['percent'] for a in row['allocations']], [80, 10])
 
     def test_project_view_keeps_member_missing_from_sprint_month(self):
@@ -659,12 +659,12 @@ class TeamWorkloadWindowTest(TenantTestCase):
         with mock.patch.object(workload, 'allocation_timeline', wraps=workload.allocation_timeline) as loads:
             rows = self.get({'project_id': str(project.id)})
         self.assertEqual(loads.call_count, 2)  # OCS once (reused for the tooltip) + DMT once
-        self.assertEqual(rows['a@x.test']['allocation_note'], 'OCS 100%')
+        self.assertEqual(rows['a@x.test']['allocation_note'], '100% on OCS')
         new, new_src = self.project('NEW')  # no sheet at all for NEW: everyone kept, counted at 100%
         self.items(new_src, self.sprint(new_src, 3), 'b@x.test', 3)
         row = self.get({'project_id': str(new.id)})['b@x.test']
         self.assertEqual(row['capacity'], 1.0)
-        self.assertEqual(row['allocation_note'], 'NEW not set (counted at 100%) · DMT 10% · 90% unallocated')
+        self.assertEqual(row['allocation_note'], 'Counted at 100%')
 
     def test_allocations_found_under_x_tenant_header(self):
         # X-Tenant header -> schema_context, whose connection.tenant has no id: match the tenant by schema.
@@ -676,7 +676,7 @@ class TeamWorkloadWindowTest(TenantTestCase):
         with schema_context(self.tenant.schema_name):
             row = self.get({'project_id': str(ocs.id)})['dev@x.test']
             codes = [w['code'] for w in workload_warnings()]
-        self.assertEqual(row['allocation_note'], 'OCS 80% · 20% unallocated')
+        self.assertEqual(row['allocation_note'], '80% on OCS')
         self.assertNotIn('allocation_not_published', codes)
 
     def test_zero_in_a_viewed_month_is_flagged(self):
@@ -701,7 +701,7 @@ class TeamWorkloadWindowTest(TenantTestCase):
         last = old.start_date.astimezone(timezone.get_current_timezone())
         month = f'{last.year}-{last.month:02d}'
         self.assertEqual(rows['aw@x.test']['allocation_gaps'], [{'project_id': ocs.id, 'project': 'OCS', 'month': month}])
-        self.assertIn(f'No allocation in {month_abbr[last.month]} {last.year} (OCS)', rows['aw@x.test']['allocation_note'])
+        self.assertEqual(rows['aw@x.test']['allocation_note'], '50% on OCS')  # the gap is only in the warning
         self.assertEqual(rows['ok@x.test']['allocation_gaps'], [])
         self.assertFalse(rows['aw@x.test']['has_allocation'])
         self.assertEqual(rows['aw@x.test']['allocation_warning'],
@@ -752,6 +752,21 @@ class TeamWorkloadWindowTest(TenantTestCase):
         self.allocate('new@x.test', project, 100, month_offset=0)
         rows = self.get({'project_id': str(project.id), 'sprint_ids': str(last_month.id)})
         self.assertEqual(set(rows), {'old@x.test'})  # last month's sheet, not this month's
+
+
+    def test_project_view_note_shows_average_share_of_viewed_sprints(self):
+        from users.models import ResourceAllocation, User
+        ocs, src = self.project('OCS')
+        old, new = self.sprint(src, 70), self.sprint(src, 10)
+        self.items(src, old, 'av@x.test', 2)
+        self.items(src, new, 'av@x.test', 2)
+        user = User.objects.create_user(username='av', email='av@x.test', password='p')
+        for sprint, pct in ((old, 40), (new, 80)):
+            day = timezone.localdate(sprint.start_date)
+            ResourceAllocation.objects.create(developer=user, project=ocs, month=day.month, year=day.year,
+                                              percentage_allocated=pct, status='PUBLISHED')
+        note = self.get({'project_id': ocs.id})['av@x.test']['allocation_note']
+        self.assertEqual(note, '60% on OCS')  # 40% and 80% months averaged, as the capacity used them
 
 
 class WorkingDaysTest(SimpleTestCase):

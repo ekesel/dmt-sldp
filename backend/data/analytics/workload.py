@@ -379,21 +379,23 @@ def gaps_text(gaps):
 
 
 def workload_note(items, ideal_min, ideal_max, sprints):
-    """Tooltip line 1, e.g. 'Ideal 5–9 tasks · has 10'."""
-    span = f' in {sprints} sprints' if sprints > 1 else ''
-    return f'Ideal {ideal_min}–{ideal_max} tasks{span} · has {items}'
+    """Badge tooltip line 1, the reason for the status, e.g. '22 tasks · ideal 10–19 (5 sprints)'."""
+    span = f' ({sprints} sprints)' if sprints > 1 else ''
+    return f'{items} tasks · ideal {ideal_min}–{ideal_max}{span}'
 
 
-def allocation_note(allocations, unset_project=None, gaps=None):
+def allocation_note(allocations, project=None, share=None):
     """
-    Tooltip line 2, e.g. 'OCS 80% · DMT 10% · 10% unallocated · No allocation in Oct 2026 (OCS)'.
-    unset_project: name of the viewed project when the person has no allocation there (counted at 100%).
-    gaps: allocation_gaps rows (viewed sprint months without a share).
+    Badge tooltip line 2: the allocation the capacity used, nothing else.
+    Project view (project = its name): '80% on OCS', share = average over the viewed sprints; None = not
+    allocated there. All Projects: 'OCS 80% · DMT 10%'. Not allocated: 'Counted at 100%'.
+    Allocation problems (missing months, under 100%) are only in allocation_warning (the warning icon).
     """
-    note = _allocation_text(allocations, unset_project)
-    if gaps:
-        note += f' · No allocation in {gaps_text(gaps)}'
-    return note
+    if project:
+        return f'{share}% on {project}' if share else 'Counted at 100%'
+    if not allocations:
+        return 'Counted at 100%'
+    return ' · '.join(f"{a['project']} {a['percent']}%" for a in allocations)
 
 
 def allocation_warning(allocations, unset_project=None, gaps=None):
@@ -416,18 +418,17 @@ def allocation_warning(allocations, unset_project=None, gaps=None):
     return ' · '.join(parts) + '. Workload status may not be accurate.'
 
 
-def _allocation_text(allocations, unset_project):
-    if not allocations:
-        return f'{unset_project} not set (counted at 100%)' if unset_project else 'No allocation set (counted at 100%)'
-    parts = [f"{a['project']} {a['percent']}%" for a in allocations]
-    if unset_project:
-        parts.insert(0, f'{unset_project} not set (counted at 100%)')
-    total = sum(a['percent'] for a in allocations)
-    if total < 100:
-        parts.append(f'{100 - total}% unallocated')
-    elif total > 100:
-        parts.append(f'{total}% allocated')
-    return ' · '.join(parts)
+def average_allocation(timeline, key, days, settings_tl=None):
+    """
+    Percent share of `key` the capacity used on average over the sprints judged on `days` (same floor and
+    100%-when-unallocated rule as member_capacity); None when allocation is off on every one of those days.
+    """
+    shares = []
+    for day in days:
+        s = get_workload_settings(day, settings_tl)
+        if s['use_allocation']:
+            shares.append(min(max(allocation_for(timeline, key, day) or 1.0, s['min_allocation'] / 100), 1.0))
+    return round(sum(shares) / len(shares) * 100) if shares else None
 
 
 def member_capacity(keys, days, settings_tl, levels, alloc_tl=None):
