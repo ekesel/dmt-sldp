@@ -33,6 +33,20 @@ describe("AssigneeDistributionCard", () => {
     use_allocation: true,
   };
 
+  describe("Row counts", () => {
+    it("shows To do so the row adds up to the tooltip total", () => {
+      render(<AssigneeDistributionCard assignees={[{ ...baseAssignee, todo: 2 }]} />);
+      expect(screen.getByTitle("To do").textContent).toBe("2");
+      expect(screen.getByTitle("In progress").textContent).toBe("3");
+      expect(screen.getByTitle("Completed").textContent).toBe("24");
+    });
+
+    it("derives To do from the total when the API leaves it out", () => {
+      render(<AssigneeDistributionCard assignees={[baseAssignee]} />);
+      expect(screen.getByTitle("To do").textContent).toBe("2"); // 29 - 3 - 24
+    });
+  });
+
   describe("1. Workload Status Badge Tooltip", () => {
     it("displays the badge using workload_status", () => {
       render(<AssigneeDistributionCard assignees={[baseAssignee]} />);

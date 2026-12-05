@@ -1,6 +1,6 @@
 'use client';
 import React from 'react';
-import { Users, Clock, CheckCircle2, Loader2, UserCheck, AlertTriangle, HelpCircle } from 'lucide-react';
+import { Users, Clock, CheckCircle2, Circle, Loader2, UserCheck, AlertTriangle, HelpCircle } from 'lucide-react';
 import { AssigneeEntry } from '../hooks/useDashboardData';
 import { WorkloadWarning } from '@dmt/api';
 
@@ -90,17 +90,15 @@ export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel 
 
     if (uniqueAssignees.length === 0) return null;
 
-    // Sort by visible workload descending (completed + in_progress) so the
-    // ranking matches exactly what the user sees in the card stats
+    // Sort by total workload descending (to do + in progress + completed): the same count the
+    // workload status and the badge tooltip use, so the ranking matches the status.
     const sortedAssignees = [...uniqueAssignees].sort((a, b) => {
-        const aWork = a.completed + a.in_progress;
-        const bWork = b.completed + b.in_progress;
-        if (bWork !== aWork) return bWork - aWork;
+        if (b.total !== a.total) return b.total - a.total;
         return b.completed - a.completed; // tiebreak: more completed = higher rank
     });
 
-    // maxTotal uses the same metric as barWidth: completed + in_progress
-    const maxTotal = Math.max(...sortedAssignees.map((a) => a.completed + a.in_progress), 1);
+    // maxTotal uses the same metric as barWidth: total
+    const maxTotal = Math.max(...sortedAssignees.map((a) => a.total), 1);
 
     return (
         <div className="bg-card/60 backdrop-blur border border-border rounded-xl sm:rounded-2xl p-3.5 sm:p-5 md:p-6 w-full min-w-0">
@@ -131,8 +129,8 @@ export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel 
             <div className="space-y-3.5 sm:space-y-4">
                 {sortedAssignees.map((person) => {
                     const color = avatarColor(person.name);
-                    const visibleWork = person.completed + person.in_progress;
-                    const barWidth = Math.round((visibleWork / maxTotal) * 100);
+                    const barWidth = Math.round((person.total / maxTotal) * 100);
+                    const todoCount = getTodoCount(person);
 
                     const seniorityBadge = getSeniorityBadge(person.seniority || 'mid');
 
@@ -241,6 +239,10 @@ export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel 
 
                                 {/* Right / Mobile subrow: Stats */}
                                 <div className="flex items-center gap-3 sm:gap-4 shrink-0 text-xs sm:text-sm font-semibold pl-10.5 sm:pl-0">
+                                    <span className="flex items-center gap-1 text-muted-foreground" title="To do">
+                                        <Circle className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                                        {todoCount}
+                                    </span>
                                     <span className="flex items-center gap-1 text-warning" title="In progress">
                                         <Loader2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                                         {person.in_progress}
@@ -275,6 +277,7 @@ export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel 
 
             {/* Legend */}
             <div className="flex flex-wrap items-center gap-3 sm:gap-5 mt-5 pt-4 border-t border-border text-xs sm:text-sm font-bold text-foreground">
+                <span className="flex items-center gap-1.5"><Circle className="w-3.5 h-3.5 text-muted-foreground" /> To Do</span>
                 <span className="flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 text-warning" /> In Progress</span>
                 <span className="flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 text-green-500" /> Completed</span>
                 <span className="flex items-center gap-1.5"><Clock className="w-3.5 h-3.5 text-primary" /> Avg Cycle</span>
@@ -287,4 +290,15 @@ export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel 
             </div>
         </div>
     );
+}
+
+/**
+ * Items assigned but not started. Uses the API's `todo` when sent; otherwise derives it from the total
+ * (total = completed + in progress + to do), never below zero.
+ */
+function getTodoCount(person: AssigneeEntry): number {
+    if (typeof person.todo === 'number') {
+        return person.todo;
+    }
+    return Math.max(person.total - person.completed - person.in_progress, 0);
 }
