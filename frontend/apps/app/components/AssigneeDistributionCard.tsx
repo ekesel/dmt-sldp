@@ -1,6 +1,6 @@
 'use client';
 import React from 'react';
-import { Users, Clock, CheckCircle2, Loader2, UserCheck, AlertTriangle } from 'lucide-react';
+import { Users, Clock, CheckCircle2, Loader2, UserCheck, AlertTriangle, HelpCircle } from 'lucide-react';
 import { AssigneeEntry } from '../hooks/useDashboardData';
 import { WorkloadWarning } from '@dmt/api';
 
@@ -10,6 +10,8 @@ interface Props {
     sprintRangeLabel?: string;
     warnings?: WorkloadWarning[];
     useAllocation?: boolean;
+    /** Opens the help sidebar on this card's term (same ⓘ as the KPI cards); no button when omitted. */
+    onHelpClick?: (id: string) => void;
 }
 
 function getInitials(name: string): string {
@@ -55,7 +57,7 @@ function getSeniorityBadge(seniority?: string) {
     }
 }
 
-export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel = 'Last 5 sprints', warnings, useAllocation }: Props) {
+export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel = 'Last 5 sprints', warnings, useAllocation, onHelpClick }: Props) {
     if (loading) {
         return (
             <div className="bg-card/60 backdrop-blur border border-border rounded-2xl p-6 flex items-center justify-center h-48">
@@ -107,6 +109,18 @@ export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel 
                 <div className="flex items-center gap-2 min-w-0">
                     <Users className="text-primary w-5 h-5 shrink-0" />
                     <h2 className="text-base sm:text-lg md:text-xl font-bold text-foreground truncate">Team Workload</h2>
+                    {onHelpClick && (
+                        <button
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                onHelpClick('team_workload');
+                            }}
+                            className="text-muted-foreground/50 hover:text-primary transition-colors focus:outline-none cursor-pointer shrink-0"
+                            title="Learn more about this metric"
+                        >
+                            <HelpCircle size={15} />
+                        </button>
+                    )}
                 </div>
                 <div className="flex items-center gap-2.5 flex-wrap">
                     <span className="text-[0.625rem] uppercase font-bold text-muted-foreground tracking-wider">{sprintRangeLabel}</span>

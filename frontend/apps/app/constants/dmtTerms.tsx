@@ -157,6 +157,24 @@ export const dmtTerms: DMTTerm[] = [
     )
   },
   {
+    id: "team_workload",
+    title: "Team Workload",
+    description: (
+      <div className="space-y-2">
+        <p><strong>Meaning:</strong> Shows whether each member&apos;s work in the selected sprints (last 5 completed sprints by default) is inside their ideal range.</p>
+        <p><strong>How it is calculated:</strong></p>
+        <ul className="list-disc pl-4 space-y-1 mt-2">
+          <li>Tasks = all items assigned in these sprints (done + in progress + to do)</li>
+          <li>Capacity per sprint = Level weight × Allocation % (Junior 0.7 · Mid 1.0 · Senior 1.3)</li>
+          <li>Ideal range per sprint = Min × capacity to Max × capacity, rounded up, then added over the sprints</li>
+          <li>Above the range = Overloaded · Below = Underutilised · Inside = Balanced</li>
+        </ul>
+        <p>Weights and Min/Max (default 3 and 6 tasks per sprint) come from Company Baseline. No allocation = counted at 100%.</p>
+        <p>Hover a status to see the member&apos;s tasks vs. ideal range and the allocation used; the warning icon shows allocation gaps.</p>
+      </div>
+    )
+  },
+  {
     id: "what_dmt_means",
     title: "What DMT Means",
     description: (

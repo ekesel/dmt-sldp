@@ -762,6 +762,7 @@ export default function DashboardPage() {
                                         assignees={assigneeDistribution}
                                         warnings={workloadWarnings}
                                         sprintRangeLabel={sprintRangeLabel(startDate, endDate, sprintDisplayLabel)}
+                                        onHelpClick={handleHelpClick}
                                     />
                                 )}
 
