@@ -1,6 +1,6 @@
 'use client';
 import React from 'react';
-import { Users, Clock, CheckCircle2, Circle, Loader2, UserCheck, AlertTriangle, HelpCircle } from 'lucide-react';
+import { Users, Clock, CheckCircle2, CircleDashed, Loader2, UserCheck, AlertTriangle, HelpCircle } from 'lucide-react';
 import { AssigneeEntry } from '../hooks/useDashboardData';
 import { WorkloadWarning } from '@dmt/api';
 
@@ -239,8 +239,8 @@ export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel 
 
                                 {/* Right / Mobile subrow: Stats */}
                                 <div className="flex items-center gap-3 sm:gap-4 shrink-0 text-xs sm:text-sm font-semibold pl-10.5 sm:pl-0">
-                                    <span className="flex items-center gap-1 text-muted-foreground" title="To do">
-                                        <Circle className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                                    <span className="flex items-center gap-1 text-purple-500" title="To do">
+                                        <CircleDashed className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                                         {todoCount}
                                     </span>
                                     <span className="flex items-center gap-1 text-warning" title="In progress">
@@ -277,7 +277,7 @@ export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel 
 
             {/* Legend */}
             <div className="flex flex-wrap items-center gap-3 sm:gap-5 mt-5 pt-4 border-t border-border text-xs sm:text-sm font-bold text-foreground">
-                <span className="flex items-center gap-1.5"><Circle className="w-3.5 h-3.5 text-muted-foreground" /> To Do</span>
+                <span className="flex items-center gap-1.5"><CircleDashed className="w-3.5 h-3.5 text-purple-500" /> To Do</span>
                 <span className="flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 text-warning" /> In Progress</span>
                 <span className="flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 text-green-500" /> Completed</span>
                 <span className="flex items-center gap-1.5"><Clock className="w-3.5 h-3.5 text-primary" /> Avg Cycle</span>
