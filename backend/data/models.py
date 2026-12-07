@@ -59,6 +59,7 @@ class WorkItem(SoftDeleteMixin, models.Model):
     story_points = models.FloatField(null=True, blank=True)
     ai_usage_percent = models.FloatField(null=True, blank=True)
     code_ai_usage_percent = models.FloatField(null=True, blank=True)
+    ai_exception = models.BooleanField(default=False)  # AI use approved for this item (ClickUp "AI Exception")
     
     # Status tracking
     status = models.CharField(max_length=50)

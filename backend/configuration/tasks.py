@@ -5,7 +5,9 @@ from django.utils import timezone
 from .models import SourceConfiguration
 from etl.factory import ConnectorFactory
 from django_tenants.utils import schema_context
-from data.tasks import update_all_sprint_metrics
+from data.tasks import rollup_pr_ai_usage, update_all_sprint_metrics
+
+GIT_SOURCE_TYPES = ('github', 'azure_devops', 'azure_devops_git')
 import logging
 
 logger = logging.getLogger(__name__)
@@ -88,6 +90,13 @@ def perform_sync_task(self, source_id: int):
         # 4. Backfill PM / Tech Lead names to items missing them
         with schema_context(source.project.tenant.schema_name):
             _backfill_pm_tech_lead(source_id)
+            # Git sources analyze PR diffs during sync; carry that AI % onto the project's work items
+            # (the OCS AI rule reads it). ponytail: board items synced earlier pick it up next sync.
+            if source.source_type in GIT_SOURCE_TYPES:
+                try:
+                    rollup_pr_ai_usage(source.project_id)
+                except Exception:  # the sync itself succeeded; don't report it as failed
+                    logger.exception(f"PR AI rollup failed for source {source_id}")
 
         # 5. Success
         source.last_sync_status = 'success'
@@ -96,7 +105,8 @@ def perform_sync_task(self, source_id: int):
         source.consecutive_failures = 0
         source.current_task_id = None
         source.save()
-        
+        _clear_sync_failure_alerts(source_id)
+
         emit_progress(100, f"Sync completed. {stats.get('item_count', 0)} items processed.", status='success')
         
         # Signal dashboard to refresh metrics
@@ -134,10 +144,37 @@ def perform_sync_task(self, source_id: int):
             source.consecutive_failures += 1
             source.current_task_id = None
             source.save()
+            # Exactly at the threshold: one alert per failure streak, reset by the next successful sync.
+            if source.consecutive_failures == source.failure_alert_threshold:
+                _alert_sync_failure(source, e)
         except Exception as db_err:
             logger.error(f"Failed to update source status after sync failure: {db_err}")
             
         emit_progress(0, f"Sync failed: {str(e)}", status='failed')
+
+
+def _alert_sync_failure(source, error):
+    """Tell the tenant's admins that a source keeps failing to sync."""
+    from notifications.models import Notification, admin_recipients
+    tenant = source.project.tenant
+    for admin in admin_recipients(tenant):
+        Notification.objects.create(
+            user=admin,
+            tenant=tenant,
+            notification_type=Notification.TYPE_ETL_FAILURE,
+            title=f"Sync failing: {source.name}",
+            message=(f"{source.name} ({source.source_type}) in project {source.project.name} has failed "
+                     f"{source.consecutive_failures} syncs in a row. Last error: {str(error)[:300]}"),
+            data={'source_id': source.id, 'project_id': source.project_id,
+                  'consecutive_failures': source.consecutive_failures},
+        )
+
+
+def _clear_sync_failure_alerts(source_id):
+    """A successful sync makes this source's open failure alerts stale."""
+    from notifications.models import Notification
+    Notification.objects.filter(notification_type=Notification.TYPE_ETL_FAILURE, is_read=False,
+                                data__source_id=source_id).update(is_read=True)
 
 
 def _backfill_pm_tech_lead(source_id: int):

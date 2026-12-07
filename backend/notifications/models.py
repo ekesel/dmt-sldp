@@ -10,9 +10,6 @@ class Notification(models.Model):
     # PRD Types
     TYPE_COMPLIANCE_FAILURE = 'compliance_failure'
     TYPE_ETL_FAILURE = 'etl_failure'
-    TYPE_SPRINT_ENDING = 'sprint_ending'
-    TYPE_EXCEPTION_APPROVED = 'exception_approved'
-    TYPE_AI_INSIGHT = 'ai_insight'
     TYPE_PASSWORD_RESET = 'password_reset'
     TYPE_QUCIK_UPDATE = 'qucik_update'
 
@@ -26,9 +23,6 @@ class Notification(models.Model):
         (TYPE_ERROR, 'Error'),
         (TYPE_COMPLIANCE_FAILURE, 'Compliance Failure'),
         (TYPE_ETL_FAILURE, 'ETL Failure'),
-        (TYPE_SPRINT_ENDING, 'Sprint Ending Soon'),
-        (TYPE_EXCEPTION_APPROVED, 'DMT Exception Approved'),
-        (TYPE_AI_INSIGHT, 'AI Insight'),
         (TYPE_PASSWORD_RESET, 'Password Reset'),
         (TYPE_QUCIK_UPDATE, 'Qucik Update'),
     ]
@@ -51,6 +45,16 @@ class Notification(models.Model):
 
     def __str__(self):
         return f"{self.user.username} - {self.notification_type} - {self.message[:20]}..."
+
+
+def admin_recipients(tenant):
+    """Who gets operational alerts for a tenant: its staff users plus platform admins and superusers."""
+    from django.contrib.auth import get_user_model
+    from django.db.models import Q
+    scope = Q(is_platform_admin=True) | Q(is_superuser=True)
+    if tenant:
+        scope |= Q(tenant=tenant, is_staff=True)
+    return get_user_model().objects.filter(scope, is_active=True).distinct()
 
 import logging
 

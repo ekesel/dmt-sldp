@@ -102,6 +102,41 @@ class ComplianceNotificationTest(TenantTestCase):
         self.assertEqual(Notification.objects.get(user=dev).data['failures'], ['missing_ac_quality', 'missing_pr_link'])
         self.assertEqual(Notification.objects.get(user=qa).data['failures'], ['missing_ac_quality'])
 
+    def test_alerts_reach_canonical_account_not_alias_duplicate(self):
+        """A nameless alias account created before the real one must not swallow the real person's alerts."""
+        from data.models import UserIdentityMapping
+        from notifications.models import Notification
+        from users.models import User
+
+        dup = User.objects.create_user(username='dup', email='arun@alias.example.com', password='p', tenant=self.tenant)
+        real = User.objects.create_user(username='arun', email='arun@real.example.com', password='p', tenant=self.tenant,
+                                        first_name='Arun')
+        UserIdentityMapping.objects.create(canonical_email='arun@real.example.com', canonical_name='Arun',
+                                           source_identities=[{'email': 'arun@alias.example.com'}])
+        self.item('S-8', ['missing_ac_quality'], resolved_assignee=dup,
+                  assignee_contributions=[{'email': 'arun@alias.example.com'}, {'email': 'arun@real.example.com'}])
+        self.assertEqual(self.notify(), 1)
+        self.assertEqual(list(Notification.objects.values_list('user_id', flat=True)), [real.id])
+
+    def test_unassigned_ticket_alerts_pm_until_assigned(self):
+        from data.models import WorkItem
+        from notifications.models import Notification
+        from users.models import RoleTable, User
+
+        pm = User.objects.create_user(username='pm', email='pm@x.test', password='p', tenant=self.tenant,
+                                      role=RoleTable.objects.create(role_name='QA Lead'))  # QA filter skipped for PM
+        story = self.item('S-9', ['missing_ac_quality', 'missing_pr_link'], resolved_assignee=None,
+                          assignee_email='', pm_email='PM@x.test')
+        self.assertEqual(self.notify(), 1)
+        n = Notification.objects.get(user=pm)
+        self.assertEqual((n.data['unassigned'], n.data['failures']), (True, ['missing_ac_quality', 'missing_pr_link']))
+        self.assertEqual(self.notify(), 0)
+
+        WorkItem.objects.filter(pk=story.pk).update(resolved_assignee=self.user)
+        self.assertEqual(self.notify(), 1)                              # assignee alerted
+        n.refresh_from_db()
+        self.assertTrue(n.is_read)                                      # PM's alert stale
+
     def test_stale_alerts_marked_read(self):
         from data.models import WorkItem
         from notifications.models import Notification
@@ -132,6 +167,60 @@ class ComplianceNotificationTest(TenantTestCase):
         story = self.item('S-6', [], pr_links=['https://git/pr/1'])
         ClickupConnector({'api_key': 'x'})._apply_to_item(story, [], {'pr_links': ['https://git/pr/2']}, 'subtask')
         self.assertEqual(story.pr_links, ['https://git/pr/1', 'https://git/pr/2'])
+
+    def test_ai_rule_only_on_restricted_source(self):
+        """OCS forbids AI: a sub-task reporting AI use (field or PR analysis) without an AI Exception flags
+        its story; an approved exception clears it; sources without the setting never flag."""
+        from data.models import WorkItem
+        from etl.connectors.clickup import ClickupConnector
+
+        story = self.item('S-10', [], status='in progress', status_category='in_progress', ac_quality='testable',
+                          dmt_compliant=True, violation_history=[])
+        sub = self.item('T-10', [], parent=story, ai_usage_percent=30)
+
+        def recompute(**config):
+            ClickupConnector({'api_key': 'x', **config})._recompute_root_compliance(self.src.id)
+            story.refresh_from_db()
+            return story.compliance_failures
+
+        self.assertEqual(recompute(), [])                                          # AI allowed elsewhere
+        self.assertEqual(recompute(ai_not_allowed=True), ['ai_used_without_exception'])
+        WorkItem.objects.filter(pk=sub.pk).update(ai_exception=True)
+        self.assertEqual(recompute(ai_not_allowed=True), [])                       # approved and reported
+        WorkItem.objects.filter(pk=sub.pk).update(ai_exception=False, ai_usage_percent=0, code_ai_usage_percent=12.5)
+        self.assertEqual(recompute(ai_not_allowed=True), ['ai_used_without_exception'])  # found in PR diff
+        WorkItem.objects.filter(pk=sub.pk).update(ai_exception=True, code_ai_usage_percent=0)
+        self.assertEqual(recompute(ai_not_allowed=True), ['ai_usage_not_reported'])      # exception, no AI shown
+        WorkItem.objects.filter(pk=sub.pk).update(code_ai_usage_percent=8)
+        self.assertEqual(recompute(ai_not_allowed=True), [])                       # PR block counts as reported
+
+    def test_ocs_ai_markers_counted_only_inside_block(self):
+        from etl.analyzers.pr_diff import PRDiffAnalyzer
+        diff = '\n'.join(['+# AI Generated Code Block Start', '+a = 1', '+b = 2', '+# AI Generated Code Block End',
+                          '+c = 3', '+d = 4'])
+        self.assertEqual(PRDiffAnalyzer.calculate_ai_usage(diff)['ai_lines'], 2)
+
+    def test_git_sync_rolls_pr_ai_onto_work_items(self):
+        """The nightly/manual sync of a git source must carry PR AI % onto linked work items."""
+        from unittest import mock
+        from configuration.models import SourceConfiguration
+        from configuration.tasks import perform_sync_task
+        from data.models import PullRequest
+
+        git = SourceConfiguration.objects.create(project=self.src.project, source_type='azure_devops_git',
+                                                 name='ADO', base_url='https://dev.azure.test')
+        PullRequest.objects.create(source_config_id=git.id, external_id='42', title='t', status='merged',
+                                   author_email='a@x.test', repository_name='r', source_branch='f', target_branch='main',
+                                   pr_url='https://dev.azure.test/p/_git/r/pullrequest/42', created_at=timezone.now(),
+                                   updated_at=timezone.now(), ai_generated_lines=5, total_changed_lines=20)
+        sub = self.item('T-11', [], pr_links=['https://dev.azure.test/p/_git/r/pullrequest/42'])
+        ok = mock.Mock(**{'sync.return_value': {'item_count': 0}})
+        with mock.patch('configuration.tasks.get_channel_layer'), \
+                mock.patch('configuration.tasks.update_all_sprint_metrics'), \
+                mock.patch('configuration.tasks.ConnectorFactory.get_connector', return_value=ok):
+            perform_sync_task.apply(args=[git.id])
+        sub.refresh_from_db()
+        self.assertEqual(sub.code_ai_usage_percent, 25.0)
 
     def test_engine_story_types_and_subtasks(self):
         from etl.transformers import ComplianceEngine

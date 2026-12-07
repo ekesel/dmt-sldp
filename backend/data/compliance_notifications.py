@@ -10,6 +10,8 @@ FLAG_LABELS = {
     'missing_pr_link': 'Missing PR Link',
     'unit_testing_not_done': 'Unit Testing Not Done',
     'missing_dmt_signoff': 'DMT Signoff Missing',
+    'ai_used_without_exception': 'AI Used Without Exception',
+    'ai_usage_not_reported': 'AI Usage Not Reported',
 }
 
 # Same rows the Compliance screen lists: root stories (incl. under an epic), no bugs/epics/sub-tasks.
@@ -33,21 +35,32 @@ def _open_episode(item):
 
 
 # Code-level flags a tester doesn't own (same split as ComplianceFlagListView).
-TECH_FLAGS = {'missing_pr_link', 'unit_testing_not_done', 'missing_dmt_signoff'}
+TECH_FLAGS = {'missing_pr_link', 'unit_testing_not_done', 'missing_dmt_signoff', 'ai_used_without_exception',
+              'ai_usage_not_reported'}
 
 
 def _recipients(tenant):
-    """(email -> user id, QA user ids) for this tenant; emails include identity-resolver canonicals."""
+    """(lookup, canon_id, QA user ids) for this tenant.
+
+    A person can have several accounts (e.g. a nameless alias account auto-created for an
+    @opencompliance.ai email next to their real @samta.ai one). Alerts must reach the account the identity
+    mapping calls canonical, so: a user's own email always wins over another account's resolved canonical,
+    and lookups try the canonical email before the raw alias."""
     from data.analytics.identity_resolver import IdentityResolver
     from users.models import User
 
     resolver = IdentityResolver()
     resolver.load()
     users = User.objects.filter(tenant=tenant, is_active=True).exclude(email='')
+    # Named accounts first, so a nameless duplicate never claims a shared key.
+    rows = sorted(users.values_list('id', 'email', 'first_name'), key=lambda r: (not (r[2] or '').strip(), r[0]))
     by_email = {}
-    for uid, email in users.values_list('id', 'email'):
-        for e in {email.lower(), (resolver.resolve(email.lower()) or '').lower()} - {''}:
-            by_email.setdefault(e, uid)
+    for uid, email, _ in rows:                      # pass 1: every account owns its own email
+        by_email.setdefault(email.strip().lower(), uid)
+    for uid, email, _ in rows:                      # pass 2: canonicals only fill gaps
+        by_email.setdefault((resolver.resolve(email.strip().lower()) or '').lower(), uid)
+    by_email.pop('', None)
+    email_of = dict(User.objects.filter(tenant=tenant).exclude(email='').values_list('id', 'email'))
     # Same QA rule as the Compliance screen: role name/category or org-chart title mentions QA/test/quality.
     qa_ids = {u.id for u in users.select_related('role')
               if any(k in ' '.join(filter(None, [u.role.role_name if u.role else '', u.role.role_category if u.role else '',
@@ -55,13 +68,20 @@ def _recipients(tenant):
 
     def lookup(email):
         email = (email or '').strip().lower()
-        return by_email.get(email) or by_email.get((resolver.resolve(email) or '').lower()) if email else None
-    return lookup, qa_ids
+        if not email:
+            return None
+        return by_email.get((resolver.resolve(email) or '').lower()) or by_email.get(email)
+
+    def canon_id(uid):
+        """A stored user id (e.g. resolved_assignee) moved to that person's canonical account."""
+        return (lookup(email_of.get(uid)) or uid) if uid else None
+
+    return lookup, canon_id, qa_ids
 
 
 def notify_compliance_failures(source_id: int) -> int:
-    """Notify every assignee of a failing story once per violation episode + their failure set, and mark
-    alerts read once they're stale (item fixed, or superseded by a newer alert). Returns count sent."""
+    """Notify every assignee (or, if it has none, its PM) of a failing story once per violation episode +
+    their failure set, and mark alerts read once they're stale (item fixed, or superseded by a newer alert). Returns count sent."""
     from configuration.models import SourceConfiguration
     from data.models import WorkItem
     from notifications.models import Notification
@@ -70,7 +90,7 @@ def notify_compliance_failures(source_id: int) -> int:
     tenant = Tenant.objects.filter(schema_name=connection.schema_name).first()
     project_id = SourceConfiguration.objects.filter(id=source_id).values_list('project_id', flat=True).first()
     cutoff = timezone.now() - SPRINT_GRACE
-    lookup, qa_ids = _recipients(tenant)
+    lookup, canon_id, qa_ids = _recipients(tenant)
     alerts = Notification.objects.filter(tenant=tenant, notification_type=Notification.TYPE_COMPLIANCE_FAILURE)
 
     # Fixed items: their alerts are no longer actionable.
@@ -95,15 +115,23 @@ def notify_compliance_failures(source_id: int) -> int:
         all_failures = sorted(item.compliance_failures or [])
         if not all_failures:
             continue
-        user_ids = {item.resolved_assignee_id} - {None}
+        user_ids = {canon_id(item.resolved_assignee_id)} - {None}
         user_ids |= {lookup(c.get('email')) for c in (item.assignee_contributions or [])} - {None}
         if not user_ids:
             user_ids = {lookup(item.assignee_email)} - {None}
+        # Nobody owns the ticket: its PM gets the full alert so they can assign it.
+        unassigned = not user_ids
+        if unassigned:
+            user_ids = {lookup(item.pm_email)} - {None}
+        else:  # once assigned, the PM's "unassigned" alert is stale
+            alerts.filter(data__work_item_id=item.id, data__unassigned=True, is_read=False) \
+                .exclude(user_id__in=user_ids).update(is_read=True)
         episode = _open_episode(item)
         severity = 'critical' if item.status_category == 'done' else 'warning'
 
         for user_id in user_ids:
-            failures = [f for f in all_failures if user_id not in qa_ids or f not in TECH_FLAGS]
+            failures = all_failures if unassigned else [f for f in all_failures
+                                                        if user_id not in qa_ids or f not in TECH_FLAGS]
             if not failures:
                 continue
             existing = alerts.filter(user_id=user_id, data__work_item_id=item.id)
@@ -122,8 +150,9 @@ def notify_compliance_failures(source_id: int) -> int:
                 tenant=tenant,
                 user_id=user_id,
                 notification_type=Notification.TYPE_COMPLIANCE_FAILURE,
-                title=f"Compliance Failure: {item.external_id}",
-                message=f"Work item {item.title} does not meet DMT standards ({severity}): {labels}.",
+                title=f"{'Unassigned ' if unassigned else ''}Compliance Failure: {item.external_id}",
+                message=(f"Work item {item.title} does not meet DMT standards ({severity}): {labels}."
+                         + (" It has no assignee; please assign it." if unassigned else "")),
                 data={
                     'work_item_id': item.id,
                     'sprint_id': item.sprint_id,
@@ -131,6 +160,7 @@ def notify_compliance_failures(source_id: int) -> int:
                     'failures': failures,
                     'severity': severity,
                     'episode': episode,
+                    'unassigned': unassigned,
                 },
             )
             sent += 1

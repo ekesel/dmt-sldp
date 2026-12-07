@@ -1,4 +1,5 @@
 from __future__ import annotations
+import logging
 from rest_framework import viewsets, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -28,6 +29,8 @@ from django.utils import timezone
 from configuration.models import SourceConfiguration
 from django.db.models import Sum
 from users.models import ResourceAllocation
+
+logger = logging.getLogger(__name__)
 
 # --- Restored Views ---
 class MetricDashboardView(APIView):
@@ -645,6 +648,78 @@ def _get_combined_metrics(developer_email):
     }
     return combined
 
+def _clickup_member_lookup(resolver):
+    """
+    member_email(assignee) -> email of the active portal user behind a raw ClickUp assignee (matched by ClickUp id,
+    then email, then full name, as UserResolver does), else None. Also returns {email: user row} of active users.
+    """
+    from users.models import ExternalIdentity
+
+    active_users = {
+        u['email'].lower(): u
+        for u in User.objects.filter(is_active=True).values('id', 'email', 'first_name', 'last_name')
+        if u['email']
+    }
+    clickup_users = dict(
+        ExternalIdentity.objects.filter(provider='clickup', user__is_active=True).values_list('external_id', 'user__email')
+    )
+    by_name = {f"{u['first_name']} {u['last_name']}".strip().lower(): e for e, u in active_users.items()}
+
+    def member_email(assignee):
+        email = (clickup_users.get(str(assignee.get('id') or '')) or resolver.resolve(assignee.get('email')) or '')
+        email = email.lower().strip()
+        if email in active_users:
+            return email
+        return by_name.get((assignee.get('username') or '').strip().lower())
+
+    return member_email, active_users
+
+
+def _workload_credits(work_items, row_fields, resolver, tenant=None):
+    """
+    (email, name, user id, is portal user, row) once per person per item, the way the Team Workload card counts:
+    the resolved portal user (active only), else the raw assignee (inactive people left out), plus every
+    co-assignee on the item itself (ClickUp). Not assignee_contributions: that also credits sub-task workers.
+    """
+    from collections import defaultdict
+    from .analytics.identity_resolver import get_inactive_user_emails_expanded
+    from .analytics.workload import co_assigned
+
+    credited = defaultdict(set)
+    resolved_rows = (
+        work_items.filter(resolved_assignee__isnull=False, resolved_assignee__is_active=True)
+        .values('resolved_assignee__id', 'resolved_assignee__first_name',
+                'resolved_assignee__last_name', 'resolved_assignee__email', *row_fields)
+    )
+    for row in resolved_rows:
+        email = (row['resolved_assignee__email'] or '').lower().strip()
+        if email:
+            credited[row['id']].add(email)
+            name = f"{row['resolved_assignee__first_name']} {row['resolved_assignee__last_name']}".strip()
+            yield email, name, row['resolved_assignee__id'], True, row
+
+    fallback_rows = (
+        work_items.filter(resolved_assignee__isnull=True, assignee_email__isnull=False)
+        .exclude(assignee_email='')
+        .exclude(assignee_email__in=get_inactive_user_emails_expanded(tenant=tenant))
+        .values('assignee_email', 'assignee_name', *row_fields)
+    )
+    for row in fallback_rows:
+        email = (row['assignee_email'] or '').lower().strip()
+        if email:
+            credited[row['id']].add(email)
+            yield email, row['assignee_name'], None, False, row
+
+    member_email, active_users = _clickup_member_lookup(resolver)
+    for row in co_assigned(work_items).values('co_assignees', *row_fields):
+        for a in row['co_assignees']:
+            email = member_email(a)
+            if email and email not in credited[row['id']]:
+                credited[row['id']].add(email)
+                user = active_users[email]
+                yield email, f"{user['first_name']} {user['last_name']}".strip(), user['id'], True, row
+
+
 def _inject_workload(data_list, resolved_id, project_id=None):
     from .analytics.identity_resolver import IdentityResolver
     from .models import WorkItem, Sprint
@@ -1077,8 +1152,9 @@ def _valid_compliance_sprint(project_id, sprint_id):
 
 
 def _compliance_sprint_ids(project_id, sprint_id):
-    """Sprints the Compliance screen covers: the chosen one, else each project's latest sprint
-    (same order as the sprint dropdown), so All Projects = every project's default view combined."""
+    """Sprints the Compliance screen covers: the chosen one, else each project's latest started sprint
+    (same order as the sprint dropdown, skipping sprints that haven't begun — the SprintSelector default
+    does the same), so All Projects = every project's default view combined."""
     if sprint_id and sprint_id not in ['null', 'undefined', '']:
         return [sprint_id]
     used_sources = Sprint.objects.values_list('source_config_id', flat=True).distinct()
@@ -1089,8 +1165,13 @@ def _compliance_sprint_ids(project_id, sprint_id):
     for sid, pid in sources.values_list('id', 'project_id'):
         by_project.setdefault(pid, []).append(sid)
     order = (F('end_date').desc(nulls_last=True), F('start_date').desc(nulls_last=True))
-    ids = (Sprint.objects.filter(source_config_id__in=src).order_by(*order).values_list('id', flat=True).first()
-           for src in by_project.values())
+    started = Q(start_date__isnull=True) | Q(start_date__lte=timezone.now())
+    ids = []
+    for src in by_project.values():
+        project_sprints = Sprint.objects.filter(source_config_id__in=src).order_by(*order)
+        # A project whose only sprints are still in the future keeps the old pick rather than showing nothing.
+        ids.append((project_sprints.filter(started).values_list('id', flat=True).first()
+                    or project_sprints.values_list('id', flat=True).first()))
     return [i for i in ids if i]
 
 
@@ -1148,7 +1229,8 @@ class ComplianceFlagListView(APIView):
         }
 
         _AC_VIOLATIONS = {'missing_ac_quality'}
-        _TECH_VIOLATIONS = {'missing_pr_link', 'unit_testing_not_done', 'missing_dmt_signoff'}
+        _TECH_VIOLATIONS = {'missing_pr_link', 'unit_testing_not_done', 'missing_dmt_signoff', 'ai_used_without_exception',
+                            'ai_usage_not_reported'}
 
         # Helper to get assignee names
         # Testers don't own code-level violations (PR link, unit tests, DMT signoff): leave them off those flags.
@@ -1222,6 +1304,12 @@ class ComplianceFlagListView(APIView):
                 primary = 'Unassigned'
             return [primary]
 
+        def detected_at(work_item):
+            """When the item's latest violation episode was detected (the card date); last update if unknown."""
+            history = work_item.violation_history or []
+            last = history[-1] if history and isinstance(history[-1], dict) else {}
+            return last.get('detected_at') or work_item.updated_at
+
         # Process active non-compliant items
         for item in items:
             project_name = source_to_project.get(item.source_config_id, "Unknown Project")
@@ -1249,7 +1337,7 @@ class ComplianceFlagListView(APIView):
                     "work_item_title": item.title,
                     "flag_type": failure,
                     "severity": severity,
-                    "created_at": item.updated_at,
+                    "created_at": detected_at(item),
                     "project_name": project_name,
                     "assignee_name": assignee_names[0],
                     "assignee_names": assignee_names,
@@ -1296,7 +1384,7 @@ class ComplianceFlagListView(APIView):
                     "work_item_title": item.title,
                     "flag_type": failure,
                     "severity": severity,
-                    "created_at": item.updated_at,
+                    "created_at": detected_at(item),
                     "project_name": project_name,
                     "assignee_name": assignee_names[0],
                     "assignee_names": assignee_names,
@@ -1359,11 +1447,11 @@ class ComplianceFlagResolveView(APIView):
 
 class ComplianceSummaryView(APIView):
     """
-    Returns KPI summary stats for the Compliance page.
-    - overall_health: compliance_rate_percent from the latest sprint (same as Dashboard)
-    - critical_count: non-compliant items with status_category == 'done' (live)
-    - warning_count: non-compliant items with status_category in ['todo', 'in_progress'] (live)
-    - compliant_items / total_items: live WorkItem counts
+    Returns KPI summary stats for the Compliance page, all from live WorkItem counts:
+    - overall_health: compliant_items / total_items
+    - critical_count: one per failure on non-compliant items with status_category == 'done'
+    - warning_count: one per failure on non-compliant items in todo / in_progress
+    - compliant_items / total_items
     """
     permission_classes = [IsAuthenticated]
 
@@ -1372,28 +1460,6 @@ class ComplianceSummaryView(APIView):
         sprint_id = request.query_params.get('sprint_id')
         sprint_id = _valid_compliance_sprint(project_id, sprint_id)
 
-        # --- Overall Health: use SprintMetrics (same as Dashboard) ---
-        sprints_qs = SprintMetrics.objects.order_by('-sprint_end_date')
-        if project_id and project_id not in ['null', 'undefined', '']:
-            sprints_qs = sprints_qs.filter(project_id=project_id)
-        else:
-            sprints_qs = sprints_qs.filter(project__isnull=True)
-
-        if sprint_id and sprint_id not in ['null', 'undefined', '']:
-            # Match SprintMetrics by the Sprint's name
-            try:
-                sprint_obj = Sprint.objects.get(id=sprint_id)
-                sprint_metric = sprints_qs.filter(sprint_name=sprint_obj.name).first()
-            except Sprint.DoesNotExist:
-                sprint_metric = None
-        else:
-            # No sprint picked = several projects' latest sprints; no single SprintMetrics row
-            # covers that, so health comes from the live counts below.
-            sprint_metric = None
-
-        overall_health = round(sprint_metric.compliance_rate_percent, 1) if sprint_metric else None
-
-        
         story_filter = (Q(parent__isnull=True) | Q(parent__item_type__in=['epic', 'feature', 'portfolio'])) & ~Q(item_type__in=['epic', 'feature', 'portfolio']) & ~Q(item_type__iexact='bug')
 
         # --- Live violation counts from WorkItems (filtered by sprint, exclude subtasks and epics/features) ---
@@ -1422,14 +1488,9 @@ class ComplianceSummaryView(APIView):
             else:
                 warning_count += n
 
-        # Final health fallback: if SprintMetrics is stale or doesn't match the live count standard, 
-        # use the live calculation for the dashboard's "Overall Health" to prevent user confusion.
-        live_health = round((compliant / total * 100), 1) if total > 0 else 0
-        
-        # If the gap between stored metric and live data is large, trust the live data.
-        # This fixes the bug where health showed 7% while cards showed 79%.
-        if overall_health is None or abs(overall_health - live_health) > 5:
-            overall_health = live_health
+        # Same counts as the cards next to it. The SprintMetrics rollup was used when within 5 pts, so the
+        # card could disagree with its own total/compliant (61.9% shown for 6 of 10 compliant).
+        overall_health = round((compliant / total * 100), 1) if total > 0 else 0
 
         return Response({
             "overall_health": overall_health,
@@ -1642,9 +1703,10 @@ class AssigneeDistributionView(APIView):
         from .analytics.workload import (
             get_workload_settings, team_workload, workload_items, co_assigned, allocation_timeline, allocation_for, sprint_day,
             member_allocations, workload_note, allocation_note, allocation_gaps, with_carried_over, workload_bucket,
-            allocation_warning,
+            allocation_warning, average_allocation, settings_timeline,
         )
-        workload_settings = get_workload_settings()
+        settings_tl = settings_timeline()  # read once: every settings lookup below is by day off this timeline
+        workload_settings = get_workload_settings(timeline=settings_tl)
         window = workload_settings['sprint_window']
         now = timezone.now()
         # Default window = last N completed sprints, same as the KPI cards (running sprint: pick it explicitly).
@@ -1713,6 +1775,8 @@ class AssigneeDistributionView(APIView):
                 else:
                     work_items = WorkItem.objects.none()
         except Exception:
+            # Bad project_id / sprint data: show an empty card, but leave a trace instead of hiding the cause.
+            logger.exception('Team workload: could not load work items (project_id=%s)', project_id)
             work_items = WorkItem.objects.none()
 
         work_items = workload_items(work_items, workload_settings)
@@ -1729,8 +1793,6 @@ class AssigneeDistributionView(APIView):
             status_category='done',
         ).values_list('id', flat=True))
 
-        credited = defaultdict(set)  # item id -> emails already credited (no double count)
-
         def credit(email, name, user_id, is_portal, row):
             """Count one item for one person: total, in progress / done, and its cycle time when done."""
             if email not in aggregation:
@@ -1738,7 +1800,6 @@ class AssigneeDistributionView(APIView):
                     'id': user_id, 'name': name or email, 'email': email, 'is_portal_user': is_portal,
                     'total': 0, 'in_progress': 0, 'completed': 0, 'durations': [],
                 }
-            credited[row['id']].add(email)
             agg = aggregation[email]
             agg['total'] += 1
             bucket = workload_bucket(row['status'], row['status_category'])
@@ -1754,63 +1815,11 @@ class AssigneeDistributionView(APIView):
                         agg['durations'].append(duration)
 
         row_fields = ('id', 'status', 'status_category', 'resolved_at', 'started_at', MetricService.FIRST_RESOLUTION)
-
-        # 1. Process Resolved Assignees
-        resolved_rows = (
-            work_items.filter(resolved_assignee__isnull=False, resolved_assignee__is_active=True)
-            .values('resolved_assignee__id', 'resolved_assignee__first_name',
-                    'resolved_assignee__last_name', 'resolved_assignee__email', *row_fields)
-        )
-        for row in resolved_rows:
-            email = (row['resolved_assignee__email'] or '').lower().strip()
-            if email:
-                name = f"{row['resolved_assignee__first_name']} {row['resolved_assignee__last_name']}".strip()
-                credit(email, name, row['resolved_assignee__id'], True, row)
-
-        # 2. Process Fallback Assignees (unlinked)
-        from data.analytics.identity_resolver import get_inactive_user_emails_expanded
-        inactive_user_emails = get_inactive_user_emails_expanded(tenant=getattr(request.user, 'tenant', None))
-
-        fallback_rows = (
-            work_items.filter(resolved_assignee__isnull=True, assignee_email__isnull=False)
-            .exclude(assignee_email='')
-            .exclude(assignee_email__in=inactive_user_emails)
-            .values('assignee_email', 'assignee_name', *row_fields)
-        )
-        for row in fallback_rows:
-            email = (row['assignee_email'] or '').lower().strip()
-            if email:
-                credit(email, row['assignee_name'], None, False, row)
-
-        # 3. Co-assignees: a task with several assignees on the item itself (ClickUp) counts for each of
-        # them, as ClickUp shows it. Not assignee_contributions: that also credits sub-task workers.
-        active_users = {
-            u['email'].lower(): u
-            for u in User.objects.filter(is_active=True).values('id', 'email', 'first_name', 'last_name')
-            if u['email']
-        }
         resolver = IdentityResolver()
         resolver.load()
-        from users.models import ExternalIdentity
-        clickup_users = dict(
-            ExternalIdentity.objects.filter(provider='clickup', user__is_active=True).values_list('external_id', 'user__email')
-        )
-        by_name = {f"{u['first_name']} {u['last_name']}".strip().lower(): e for e, u in active_users.items()}
-
-        def member_email(assignee):
-            """Active user behind a raw ClickUp assignee (UserResolver's order: id, email, name), else None."""
-            email = (clickup_users.get(str(assignee.get('id') or '')) or resolver.resolve(assignee.get('email')) or '')
-            email = email.lower().strip()
-            if email in active_users:
-                return email
-            return by_name.get((assignee.get('username') or '').strip().lower())
-
-        for row in co_assigned(work_items).values('co_assignees', *row_fields):
-            for a in row['co_assignees']:
-                email = member_email(a)
-                if email and email not in credited[row['id']]:
-                    user = active_users[email]
-                    credit(email, f"{user['first_name']} {user['last_name']}".strip(), user['id'], True, row)
+        for credited_row in _workload_credits(work_items, row_fields, resolver, getattr(request.user, 'tenant', None)):
+            credit(*credited_row)
+        member_email, _ = _clickup_member_lookup(resolver)
 
         # 4. Finalize result list
         result = []
@@ -1862,7 +1871,7 @@ class AssigneeDistributionView(APIView):
                 parts.append((keys, proj_days, allocation_timeline(proj_id)))
 
         # Workload status: items vs each member's ideal range (level x allocation per sprint); percentile = rank.
-        statuses, levels = team_workload({r['email']: r['total'] for r in result}, days, alloc_tl, parts=parts)
+        statuses, levels = team_workload({r['email']: r['total'] for r in result}, days, alloc_tl, settings_tl, resolver, parts=parts)
         # Tooltip: allocation per project in the latest viewed sprint's month, and one plain line on the status.
         unset_project = None  # project view: the person has no allocation on it, so it counts at 100%
         gap_parts = []  # (project id, name, member keys, viewed days, allocation timeline)
@@ -1884,8 +1893,8 @@ class AssigneeDistributionView(APIView):
                 unset_project = Project.objects.filter(id=project_id).values_list('name', flat=True).first()
                 gap_parts = [(int(project_id), unset_project, [r['email'] for r in result], days, alloc_tl)]
         allocations = member_allocations([r['email'] for r in result], ref_day, timelines)
-        gaps = allocation_gaps(gap_parts) if get_workload_settings(ref_day)['use_allocation'] else {}
-        use_allocation = get_workload_settings(ref_day)['use_allocation']
+        use_allocation = get_workload_settings(ref_day, settings_tl)['use_allocation']
+        gaps = allocation_gaps(gap_parts) if use_allocation else {}
         for r in result:
             r['todo'] = r['total'] - r['in_progress'] - r['completed']
             r['seniority'] = levels.get(r['email']) or 'mid'
@@ -1895,7 +1904,15 @@ class AssigneeDistributionView(APIView):
             r['workload_note'] = workload_note(r['total'], r['ideal_min'], r['ideal_max'], sprint_count) if r['workload_status'] else None
             unset = unset_project and use_allocation and not allocation_for(alloc_tl, r['email'], ref_day)
             r['allocation_gaps'] = gaps.get(r['email'], [])
-            r['allocation_note'] = allocation_note(r['allocations'], unset_project if unset else None, r['allocation_gaps'])
+            # Badge tooltip line 2 = the allocation the capacity used. Project view: the average share over the
+            # viewed sprints (each sprint uses its month's share). Allocation off: nothing to say.
+            if not use_allocation:
+                r['allocation_note'] = None
+            elif alloc_tl is not None:
+                share = None if unset else average_allocation(alloc_tl, r['email'], days or [ref_day], settings_tl)
+                r['allocation_note'] = allocation_note(r['allocations'], unset_project or 'this project', share)
+            else:
+                r['allocation_note'] = allocation_note(r['allocations'])
             # Missing-allocation icon: hover shows allocation_warning.
             warning = allocation_warning(r['allocations'], unset_project if unset else None, r['allocation_gaps']) if use_allocation else None
             r['has_allocation'] = warning is None

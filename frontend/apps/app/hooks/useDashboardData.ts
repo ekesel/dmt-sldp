@@ -42,6 +42,8 @@ export interface AssigneeEntry {
   total: number;
   in_progress: number;
   completed: number;
+  /** Assigned but not started; total = completed + in_progress + todo. */
+  todo?: number;
   avg_cycle_time_days: number | null;
   seniority?: 'junior' | 'mid' | 'senior' | string;
   capacity?: number;
