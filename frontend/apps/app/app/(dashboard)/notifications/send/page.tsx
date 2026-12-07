@@ -135,6 +135,9 @@ export default function SendNotificationPage() {
     const paramChatUserId = searchParams?.get('chat_user_id') || null;
     const paramChatUserName = searchParams?.get('chat_user_name') || null;
 
+    const [isLocatingNotification, setIsLocatingNotification] = useState<boolean>(Boolean(targetNotificationId));
+    const [focusTrigger, setFocusTrigger] = useState<number>(0);
+
     const autoNavigatedForRef = useRef<string | null>(null);
     const openedChatForRef = useRef<string | null>(null);
     const manualPageChangeRef = useRef<boolean>(false);
@@ -142,10 +145,26 @@ export default function SendNotificationPage() {
     const { client: socket } = useWebSocket();
 
     useEffect(() => {
+        const handleNotificationFocus = (event: Event) => {
+            const customEvent = event as CustomEvent<{ link?: string }>;
+            if (customEvent.detail?.link?.startsWith('/notifications/send')) {
+                manualPageChangeRef.current = false;
+                autoNavigatedForRef.current = null;
+                openedChatForRef.current = null;
+                setFocusTrigger((prev) => prev + 1);
+            }
+        };
+
+        window.addEventListener('dmt:notification-focus', handleNotificationFocus);
+        return () => window.removeEventListener('dmt:notification-focus', handleNotificationFocus);
+    }, []);
+
+    useEffect(() => {
         manualPageChangeRef.current = false;
         autoNavigatedForRef.current = null;
         openedChatForRef.current = null;
         setTargetPage(undefined);
+        setIsLocatingNotification(Boolean(targetNotificationId));
         if (targetNotificationId) {
             setPage(1);
         }
@@ -179,14 +198,19 @@ export default function SendNotificationPage() {
         openedChatForRef.current = targetNotificationId;
         void openChatWithUser(parsedUserId, paramChatUserName || 'User');
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [shouldOpenChat, paramChatUserId, paramChatUserName, targetNotificationId]);
+    }, [shouldOpenChat, paramChatUserId, paramChatUserName, targetNotificationId, focusTrigger]);
 
     useEffect(() => {
-        if (!targetNotificationId || loadingNotifications || manualPageChangeRef.current) return;
+        if (!targetNotificationId || manualPageChangeRef.current) {
+            setIsLocatingNotification(false);
+            return;
+        }
+        if (loadingNotifications) return;
 
         const found = notifications.find(n => String(n.id) === targetNotificationId);
         if (found) {
             autoNavigatedForRef.current = targetNotificationId;
+            setIsLocatingNotification(false);
             setHighlightId(String(targetNotificationId));
 
             if (shouldOpenChat && openedChatForRef.current !== targetNotificationId) {
@@ -221,15 +245,21 @@ export default function SendNotificationPage() {
         if (autoNavigatedForRef.current !== targetNotificationId) {
             if (typeof targetPage === 'number' && targetPage >= 1 && targetPage <= totalPages && targetPage !== page) {
                 autoNavigatedForRef.current = targetNotificationId;
+                setIsLocatingNotification(true);
                 setPage(targetPage);
+                return;
             } else if (targetPage === undefined && page < totalPages) {
+                setIsLocatingNotification(true);
                 setPage(prev => prev + 1);
+                return;
             } else {
                 autoNavigatedForRef.current = targetNotificationId;
             }
         }
+
+        setIsLocatingNotification(false);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [targetNotificationId, shouldOpenChat, paramChatUserName, notifications, loadingNotifications, page, totalPages, targetPage]);
+    }, [targetNotificationId, shouldOpenChat, paramChatUserName, notifications, loadingNotifications, page, totalPages, targetPage, focusTrigger]);
 
     useEffect(() => {
         apiUsers.list()
@@ -692,9 +722,12 @@ export default function SendNotificationPage() {
                             </div>
 
                             <div className="flex-1 overflow-y-auto">
-                                {loadingNotifications ? (
-                                    <div className="p-8 flex items-center justify-center">
+                                {loadingNotifications || isLocatingNotification ? (
+                                    <div className="p-8 flex flex-col items-center justify-center gap-2">
                                         <div className="w-6 h-6 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
+                                        {isLocatingNotification && (
+                                            <p className="text-xs text-muted-foreground font-medium">Locating message...</p>
+                                        )}
                                     </div>
                                 ) : notifications.length === 0 ? (
                                     <div className="p-8 text-center text-gray-500 text-sm">
@@ -773,11 +806,12 @@ export default function SendNotificationPage() {
                             </div>
 
                             {/* Pagination Controls */}
-                            {totalPages > 1 && (
+                            {totalPages > 1 && !loadingNotifications && !isLocatingNotification && (
                                 <div className="px-3 sm:px-4 py-2 border-t border-gray-100 flex items-center justify-between bg-gray-50/80 shrink-0">
                                     <button
                                         onClick={() => {
                                             manualPageChangeRef.current = true;
+                                            setIsLocatingNotification(false);
                                             setPage(p => Math.max(1, p - 1));
                                         }}
                                         disabled={page === 1}
@@ -791,6 +825,7 @@ export default function SendNotificationPage() {
                                     <button
                                         onClick={() => {
                                             manualPageChangeRef.current = true;
+                                            setIsLocatingNotification(false);
                                             setPage(p => Math.min(totalPages, p + 1));
                                         }}
                                         disabled={page >= totalPages}

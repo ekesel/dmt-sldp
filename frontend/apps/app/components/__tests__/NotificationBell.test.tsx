@@ -167,4 +167,133 @@ describe('NotificationBell Component', () => {
         fireEvent.click(screen.getByText('Check this out'));
         expect(mockPush).toHaveBeenNthCalledWith(2, '/newsfeed?post_id=55');
     });
+
+    it('redirects to compliance flags for already-read notifications too', () => {
+        setupNotifications([
+            {
+                id: 401,
+                title: 'Compliance Failure: ST-99',
+                message: 'Missing PR Link',
+                notification_type: 'compliance_failure',
+                is_read: true,
+                created_at: new Date().toISOString(),
+                data: { work_item_id: 99, project_id: 4, sprint_id: 12 },
+            },
+            {
+                id: 402,
+                sender_name: '',
+                title: 'Compliance Alert',
+                message: 'Legacy warning for work item',
+                notification_type: 'warning',
+                is_read: true,
+                created_at: new Date().toISOString(),
+                data: { work_item_id: 77 },
+            },
+        ]);
+
+        render(<NotificationBell />);
+        fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
+
+        fireEvent.click(screen.getByText('Missing PR Link'));
+        expect(mockMarkAsRead).not.toHaveBeenCalled();
+        expect(mockPush).toHaveBeenNthCalledWith(
+            1,
+            expect.stringContaining('/compliance?work_item_id=99&project_id=4&sprint_id=12')
+        );
+
+        fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
+        fireEvent.click(screen.getByText('Legacy warning for work item'));
+        expect(mockMarkAsRead).not.toHaveBeenCalled();
+        expect(mockPush).toHaveBeenNthCalledWith(
+            2,
+            expect.stringContaining('/compliance?work_item_id=77')
+        );
+    });
+
+    it('dispatches focus event without redundant navigation when re-clicking an already-read notification on the same URL', () => {
+        const originalLocation = window.location;
+        Object.defineProperty(window, 'location', {
+            configurable: true,
+            value: {
+                ...originalLocation,
+                pathname: '/compliance/',
+                search: '?work_item_id=99&project_id=4&sprint_id=12&n_title=Compliance%20Failure%3A%20ST-99&n_message=Missing%20PR%20Link',
+            },
+        });
+
+        const focusListener = vi.fn();
+        window.addEventListener('dmt:notification-focus', focusListener);
+
+        try {
+            setupNotifications([
+                {
+                    id: 501,
+                    title: 'Compliance Failure: ST-99',
+                    message: 'Missing PR Link',
+                    notification_type: 'compliance_failure',
+                    is_read: true,
+                    created_at: new Date().toISOString(),
+                    data: { work_item_id: 99, project_id: 4, sprint_id: 12 },
+                },
+            ]);
+
+            render(<NotificationBell />);
+            fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
+            fireEvent.click(screen.getByText('Missing PR Link'));
+
+            expect(focusListener).toHaveBeenCalledTimes(1);
+            expect(mockPush).not.toHaveBeenCalled();
+        } finally {
+            window.removeEventListener('dmt:notification-focus', focusListener);
+            Object.defineProperty(window, 'location', {
+                configurable: true,
+                value: originalLocation,
+            });
+        }
+    });
+
+    it('navigates via router.push without dispatching premature focus event when clicking an unread notification on a different compliance target', () => {
+        const originalLocation = window.location;
+        Object.defineProperty(window, 'location', {
+            configurable: true,
+            value: {
+                ...originalLocation,
+                pathname: '/compliance/',
+                search: '?work_item_id=10&project_id=4&sprint_id=12',
+            },
+        });
+
+        const focusListener = vi.fn();
+        window.addEventListener('dmt:notification-focus', focusListener);
+
+        try {
+            setupNotifications([
+                {
+                    id: 502,
+                    title: 'Compliance Failure: ST-99',
+                    message: 'Unread PR Link Failure',
+                    notification_type: 'compliance_failure',
+                    is_read: false,
+                    created_at: new Date().toISOString(),
+                    data: { work_item_id: 99, project_id: 4, sprint_id: 12 },
+                },
+            ]);
+
+            render(<NotificationBell />);
+            fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
+            fireEvent.click(screen.getByText('Unread PR Link Failure'));
+
+            expect(mockMarkAsRead).toHaveBeenCalledWith(502);
+            expect(focusListener).not.toHaveBeenCalled();
+            expect(mockPush).toHaveBeenCalledWith(
+                expect.stringContaining('/compliance?work_item_id=99&project_id=4&sprint_id=12')
+            );
+        } finally {
+            window.removeEventListener('dmt:notification-focus', focusListener);
+            Object.defineProperty(window, 'location', {
+                configurable: true,
+                value: originalLocation,
+            });
+        }
+    });
 });

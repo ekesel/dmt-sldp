@@ -37,6 +37,32 @@ function getManualSenderName(n: DMTNotification): string {
     return '';
 }
 
+function areSameNavigationTarget(currentPathname: string, currentSearch: string, targetLink: string): boolean {
+    const [targetPathRaw, targetQueryRaw = ''] = targetLink.split('?');
+    const normalizedCurrentPath = currentPathname.replace(/\/$/, '') || '/';
+    const normalizedTargetPath = targetPathRaw.replace(/\/$/, '') || '/';
+    if (normalizedCurrentPath !== normalizedTargetPath) {
+        return false;
+    }
+
+    const currentParams = new URLSearchParams(currentSearch);
+    const targetParams = new URLSearchParams(targetQueryRaw);
+    const currentEntries = Array.from(currentParams.entries()).sort(([a], [b]) => a.localeCompare(b));
+    const targetEntries = Array.from(targetParams.entries()).sort(([a], [b]) => a.localeCompare(b));
+
+    if (currentEntries.length !== targetEntries.length) {
+        return false;
+    }
+
+    for (let i = 0; i < currentEntries.length; i++) {
+        if (currentEntries[i][0] !== targetEntries[i][0] || currentEntries[i][1] !== targetEntries[i][1]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 export function NotificationBell() {
     const [isOpen, setIsOpen] = useState(false);
     const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
@@ -48,17 +74,34 @@ export function NotificationBell() {
             return `/newsfeed?post_id=${encodeURIComponent(String(n.data.post_id))}`;
         }
 
-        if (n.notification_type === 'compliance_failure') {
+        const normalizedType = (n.notification_type || '').trim().toLowerCase();
+        if (normalizedType === 'sprint_ending' || normalizedType === 'ai_insight') {
+            return null;
+        }
+
+        const isComplianceNotification =
+            normalizedType === 'compliance_failure' ||
+            normalizedType === 'exception_approved' ||
+            Boolean(n.data?.work_item_id) ||
+            (typeof n.title === 'string' &&
+                n.title.toLowerCase().startsWith('compliance') &&
+                !isManualMessageNotification(n));
+
+        if (isComplianceNotification) {
             if (n.data?.work_item_id || n.data?.project_id || n.data?.sprint_id) {
                 const params = new URLSearchParams();
-                if (n.data.work_item_id) params.append('work_item_id', n.data.work_item_id.toString());
-                if (n.data.project_id) params.append('project_id', n.data.project_id.toString());
-                if (n.data.sprint_id) params.append('sprint_id', n.data.sprint_id.toString());
+                if (n.data.work_item_id) params.append('work_item_id', String(n.data.work_item_id));
+                if (n.data.project_id) params.append('project_id', String(n.data.project_id));
+                if (n.data.sprint_id) params.append('sprint_id', String(n.data.sprint_id));
                 if (n.title) params.append('n_title', n.title);
                 if (n.message) params.append('n_message', n.message);
                 return `/compliance?${params.toString()}`;
             }
             return '/compliance';
+        }
+
+        if (typeof n.data?.link === 'string' && n.data.link.startsWith('/compliance')) {
+            return n.data.link;
         }
 
         if (isManualMessageNotification(n)) {
@@ -85,10 +128,17 @@ export function NotificationBell() {
         const link = getNotificationLink(n);
         if (link) {
             setIsOpen(false);
-            const linkPath = link.split('?')[0].replace(/\/$/, '');
-            const currentPath = window.location.pathname.replace(/\/$/, '');
-            if (currentPath === linkPath) {
-                window.location.assign(link);
+            if (areSameNavigationTarget(window.location.pathname, window.location.search, link)) {
+                window.dispatchEvent(
+                    new CustomEvent('dmt:notification-focus', {
+                        detail: {
+                            link,
+                            id: n.id,
+                            workItemId: n.data?.work_item_id,
+                            postId: n.data?.post_id,
+                        },
+                    })
+                );
             } else {
                 router.push(link);
             }

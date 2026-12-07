@@ -105,6 +105,8 @@ describe('SendNotificationPage Cross-Page Navigation and Direct Chat', () => {
             render(<SendNotificationPage />);
         });
 
+        expect(screen.queryByText('Page 1 message')).toBeNull();
+
         await act(async () => {
             await Promise.resolve();
         });
@@ -112,6 +114,8 @@ describe('SendNotificationPage Cross-Page Navigation and Direct Chat', () => {
         await act(async () => {
             vi.advanceTimersByTime(400);
         });
+
+        expect(screen.queryByText('Locating message...')).toBeNull();
 
         expect(apiNotifications.quickUpdates).toHaveBeenCalledWith(
             expect.objectContaining({ page: 2, notification_id: '55' })
