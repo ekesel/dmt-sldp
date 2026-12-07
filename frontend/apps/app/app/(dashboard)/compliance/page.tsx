@@ -344,18 +344,33 @@ export default function CompliancePage() {
         setCurrentPage(1);
     }, []);
 
-    const formatDateTime = (dateString: string) => {
+    /**
+     * Format an ISO timestamp in UTC so card dates match the API's UTC timestamps.
+     */
+    const formatDateTime = (dateString: string): string => {
         try {
-            const date = new Date(dateString);
+            const raw = dateString.trim();
+            const hasTimezone = /(?:Z|GMT|[+-]\d{2}:?\d{2})$/i.test(raw);
+            let normalized = raw;
+            if (!hasTimezone) {
+                normalized = `${raw.replace(' ', 'T')}Z`;
+            }
+
+            const date = new Date(normalized);
+            if (Number.isNaN(date.getTime())) {
+                return dateString;
+            }
+
             return new Intl.DateTimeFormat('en-US', {
                 month: 'short',
                 day: 'numeric',
                 year: 'numeric',
                 hour: 'numeric',
                 minute: '2-digit',
-                hour12: true
+                hour12: true,
+                timeZone: 'UTC',
             }).format(date);
-        } catch (e) {
+        } catch {
             return dateString;
         }
     };

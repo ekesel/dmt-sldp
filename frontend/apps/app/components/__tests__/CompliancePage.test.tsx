@@ -290,4 +290,39 @@ describe('CompliancePage Notification Navigation and Labels', () => {
         expect(unreadTargetCard?.classList.contains('ring-4')).toBe(true);
         expect(unreadTargetCard?.scrollIntoView).toHaveBeenCalled();
     });
+
+    it('formats created_at and violations_cleared_at dates in UTC without local timezone day shift', async () => {
+        (useSearchParams as ReturnType<typeof vi.fn>).mockReturnValue(
+            new URLSearchParams('')
+        );
+
+        (compliance.listFlags as ReturnType<typeof vi.fn>).mockResolvedValue({
+            data: [
+                {
+                    id: '68541-missing_ac_quality',
+                    work_item_id: '68541',
+                    work_item_title: 'VEDA Layer-Wise Architecture Inspection',
+                    flag_type: 'missing_ac_quality',
+                    severity: 'warning',
+                    created_at: '2026-12-05T18:31:17.848024+00:00',
+                    project_name: 'VEDA',
+                    assignee_name: 'Raj Sahu',
+                    assignee_names: ['Raj Sahu'],
+                    responsible_role: 'PM',
+                    responsible_name: 'Shifali Gupta',
+                    fixed_later: true,
+                    violations_cleared_at: '2026-12-05T18:31:25.180420+00:00',
+                },
+            ],
+            total_pages: 1,
+            total_count: 1,
+        });
+
+        await act(async () => {
+            render(<CompliancePage />);
+        });
+
+        expect(screen.getByText('Dec 5, 2026, 6:31 PM')).toBeDefined();
+        expect(screen.getByText('Fixed: Dec 5, 2026, 6:31 PM')).toBeDefined();
+    });
 });
