@@ -94,15 +94,16 @@ class ComplianceEngine:
 
     # Raw statuses that are "beyond basic in-progress" — testing/review phase or done.
     _ADVANCED_STATUSES: frozenset = frozenset([
-        'in review', 'ready for testing', 'testing in progress', 'testing',
+        'in review', 'ready for testing', 'testing in progress', 'testing', 'in testing',
         'testing done', 'code review', 'qa', 'qa in progress', 'qa done',
         'reopened',
         # done variants
         'done', 'complete', 'closed', 'resolved', 'verified', 'completed', 'verified - dev',
     ])
 
-    # Story-like types per source (ADO Agile/Scrum/CMMI names); PR-link + sign-off apply to these and bugs.
-    _STORY_TYPES: frozenset = frozenset(['story', 'user story', 'product backlog item', 'requirement'])
+    # Story-like types per source (ADO Agile/Scrum/CMMI names, and "Issue" in ADO's Basic process);
+    # PR-link + sign-off apply to these and bugs.
+    _STORY_TYPES: frozenset = frozenset(['story', 'user story', 'product backlog item', 'requirement', 'issue'])
 
     @staticmethod
     def check_compliance(work_item_data: Dict[str, Any], coverage_threshold: float = 80.0) -> tuple[bool, List[str]]:
