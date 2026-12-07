@@ -463,7 +463,11 @@ class BaseConnector(ABC):
         if dmt_changed:
             # Re-evaluate compliance with the updated DMT fields
             item_data = {
-                'parent': item.parent_id,
+                # AI GENERATED CODE START
+                # Only roots get here: an epic parent must not make a story exempt (that closed its episode,
+                # then _recompute_root_compliance re-opened it as a new one and re-alerted). Exempt types stay exempt.
+                'parent': item.item_type in self._compliance_exempt_types,
+                # AI GENERATED CODE END
                 'item_type': item.item_type,
                 'status': item.status,
                 'status_category': item.status_category,

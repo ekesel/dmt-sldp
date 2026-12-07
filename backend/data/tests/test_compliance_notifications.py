@@ -210,6 +210,38 @@ class ComplianceNotificationTest(TenantTestCase):
         self.assertEqual((from_sub.data['work_item_id'], from_sub.data['source_work_item_id']), (story.id, sub.id))
         self.assertEqual((from_bug.data['work_item_id'], lost.data['work_item_id']), (bug.id, 888888))
 
+    def test_clickup_resync_keeps_epic_child_episode(self):
+        from etl.connectors.clickup import ClickupConnector
+        epic = self.item('E-40', [], item_type='epic')
+        story = self.item('S-40', ['missing_pr_link'], parent=epic, status_category='in_progress', had_violations=True)
+        story.refresh_from_db()
+        history = story.violation_history
+        self.assertEqual(self.notify(), 1)
+
+        ms = str(int(timezone.now().timestamp() * 1000))
+        connector = ClickupConnector({'api_key': 'x'})
+        connector.identity_resolver = type('R', (), {'resolve': staticmethod(lambda e: e)})()
+        connector._sync_task({'id': 'S-40', 'name': 'S-40', 'parent': 'E-40', 'date_created': ms,
+                              'date_updated': ms, 'status': {'status': 'in progress'}}, self.src.id, self.sprint)
+        story.refresh_from_db()
+        self.assertEqual((story.dmt_compliant, story.had_violations, story.violation_history), (False, True, history))
+        self.assertEqual(self.notify(), 0)                              # same episode: no fresh alert
+
+    def test_bubbled_fields_dont_exempt_epic_child_story(self):
+        from etl.connectors.clickup import ClickupConnector
+        epic = self.item('E-41', [], item_type='epic')
+        story = self.item('S-41', ['missing_pr_link'], parent=epic, status_category='in_progress', had_violations=True)
+        story.refresh_from_db()
+        history = story.violation_history
+        self.assertEqual(self.notify(), 1)
+
+        ClickupConnector({'api_key': 'x'})._apply_to_item(story, [], {'unit_testing_status': 'in_progress'}, 'subtask')
+        story.refresh_from_db()
+        self.assertFalse(story.dmt_compliant)                          # still failing, not exempt
+        self.assertEqual(len(story.violation_history), 1)              # same episode, still open
+        self.assertEqual((story.violation_history[0]['detected_at'], story.violation_history[0]['cleared_at']),
+                         (history[0]['detected_at'], None))
+
     def test_relink_without_old_id_and_source_filter(self):
         from configuration.models import SourceConfiguration
         from data.compliance_notifications import relink_alerts
