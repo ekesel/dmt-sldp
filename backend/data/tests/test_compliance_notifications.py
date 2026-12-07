@@ -162,6 +162,42 @@ class ComplianceNotificationTest(TenantTestCase):
         self.assertEqual(self.notify(), 1)
         self.assertEqual(Notification.objects.latest('id').data['severity'], 'critical')
 
+    # AI GENERATED CODE START
+    def test_old_alert_follows_item_to_its_current_sprint(self):
+        from notifications.models import Notification
+        story = self.item('S-10', ['missing_pr_link'])
+        old = Notification.objects.create(tenant=self.tenant, user=self.user, notification_type='compliance_failure',
+                                          message='old', is_read=True,
+                                          data={'work_item_id': story.id, 'sprint_id': self.old_sprint.id})
+        self.notify()
+        old.refresh_from_db()
+        self.assertEqual((old.data['sprint_id'], old.data['project_id']), (self.sprint.id, self.src.project_id))
+
+    def test_link_refresh_failure_still_sends_alerts(self):
+        from unittest import mock
+        self.item('S-11', ['missing_pr_link'])
+        with mock.patch('data.compliance_notifications._refresh_alert_links', side_effect=RuntimeError('boom')), \
+                self.assertLogs('data.compliance_notifications', level='ERROR'):
+            self.assertEqual(self.notify(), 1)
+
+    def test_flag_list_returns_target_page_for_linked_item(self):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from data.views import ComplianceFlagListView
+        items = [self.item(f'S-2{i}', ['missing_pr_link']) for i in range(3)]
+
+        def get(**params):
+            request = APIRequestFactory().get('/', {'project_id': self.src.project_id, 'sprint_id': self.sprint.id,
+                                                    'page_size': 1, **params})
+            force_authenticate(request, user=self.user)
+            return ComplianceFlagListView.as_view()(request).data
+
+        for item in items:  # one flag per item, one per page: target_page must be the page that lists it
+            page = get(work_item_id=item.id)['target_page']
+            self.assertEqual(get(page=page)['data'][0]['work_item_id'], item.id)
+        self.assertIsNone(get(work_item_id=999999)['target_page'])      # not in this list
+        self.assertNotIn('target_page', get())                          # no link, no key
+    # AI GENERATED CODE END
+
     def test_bubbling_keeps_story_pr_links(self):
         from etl.connectors.clickup import ClickupConnector
         story = self.item('S-6', [], pr_links=['https://git/pr/1'])

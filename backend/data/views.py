@@ -1416,6 +1416,16 @@ class ComplianceFlagListView(APIView):
         end_idx = start_idx + page_size
         paginated_flags = flags[start_idx:end_idx]
 
+        # AI GENERATED CODE START
+        # A notification link names its item: tell the page which page holds it (null = not in this list),
+        # so it jumps there instead of fetching page after page.
+        extra = {}
+        focus = request.query_params.get('work_item_id', '')
+        if focus.isdigit():
+            idx = next((i for i, f in enumerate(flags) if f['work_item_id'] == int(focus)), None)
+            extra['target_page'] = idx // page_size + 1 if idx is not None and page_size > 0 else None
+        # AI GENERATED CODE END
+
         return Response({
             "status_code": 200,
             "message": "Data retrieved successfully",
@@ -1425,6 +1435,9 @@ class ComplianceFlagListView(APIView):
             "total_pages": total_pages,
             "total_count": total_count,
             "fixed_later_count": fixed_later_count,
+            # AI GENERATED CODE START
+            **extra,
+            # AI GENERATED CODE END
         })
 
 class ComplianceFlagResolveView(APIView):

@@ -1,9 +1,16 @@
 """Compliance-failure notifications, sent once per sync from each root story's final compliance state."""
+# AI GENERATED CODE START
+import logging
+# AI GENERATED CODE END
 from datetime import timedelta
 
 from django.db import connection
 from django.db.models import Q
 from django.utils import timezone
+
+# AI GENERATED CODE START
+logger = logging.getLogger(__name__)
+# AI GENERATED CODE END
 
 FLAG_LABELS = {
     'missing_ac_quality': 'AC Quality Missing',
@@ -79,6 +86,27 @@ def _recipients(tenant):
     return lookup, canon_id, qa_ids
 
 
+# AI GENERATED CODE START
+def _refresh_alert_links(alerts, source_id, project_id):
+    """Point this source's alerts (read ones too) at their item's current sprint/project. A failing item usually
+    carries over to the next sprint, and a link to the old sprint can't find it on the Compliance screen.
+    bulk_update sends no post_save, so nothing is re-broadcast."""
+    from data.models import WorkItem
+    from notifications.models import Notification
+    ids = [i for i in alerts.values_list('data__work_item_id', flat=True).distinct() if isinstance(i, int)]
+    sprint_of = dict(WorkItem.objects.filter(id__in=ids, source_config_id=source_id, sprint__isnull=False)
+                     .values_list('id', 'sprint_id'))
+    stale = []
+    for n in alerts.filter(data__work_item_id__in=list(sprint_of)).only('id', 'data'):
+        sprint_id = sprint_of[n.data['work_item_id']]
+        if (n.data.get('sprint_id'), n.data.get('project_id')) != (sprint_id, project_id):
+            n.data = {**n.data, 'sprint_id': sprint_id, 'project_id': project_id}
+            stale.append(n)
+    Notification.objects.bulk_update(stale, ['data'], batch_size=500)
+    return len(stale)
+
+
+# AI GENERATED CODE END
 def notify_compliance_failures(source_id: int) -> int:
     """Notify every assignee (or, if it has none, its PM) of a failing story once per violation episode +
     their failure set, and mark alerts read once they're stale (item fixed, or superseded by a newer alert). Returns count sent."""
@@ -92,6 +120,12 @@ def notify_compliance_failures(source_id: int) -> int:
     cutoff = timezone.now() - SPRINT_GRACE
     lookup, canon_id, qa_ids = _recipients(tenant)
     alerts = Notification.objects.filter(tenant=tenant, notification_type=Notification.TYPE_COMPLIANCE_FAILURE)
+    # AI GENERATED CODE START
+    try:  # stale links must never stop this sync's alerts
+        _refresh_alert_links(alerts, source_id, project_id)
+    except Exception:
+        logger.exception("Refreshing compliance alert links failed for source %s", source_id)
+    # AI GENERATED CODE END
 
     # Fixed items: their alerts are no longer actionable.
     unread_ids = set(alerts.filter(is_read=False).values_list('data__work_item_id', flat=True))
