@@ -1,9 +1,18 @@
 """Compliance-failure notifications, sent once per sync from each root story's final compliance state."""
+# AI GENERATED CODE START
+import logging
+import re
+from collections import Counter
+# AI GENERATED CODE END
 from datetime import timedelta
 
 from django.db import connection
 from django.db.models import Q
 from django.utils import timezone
+
+# AI GENERATED CODE START
+logger = logging.getLogger(__name__)
+# AI GENERATED CODE END
 
 FLAG_LABELS = {
     'missing_ac_quality': 'AC Quality Missing',
@@ -79,6 +88,102 @@ def _recipients(tenant):
     return lookup, canon_id, qa_ids
 
 
+# AI GENERATED CODE START
+ALERT_WINDOW = timedelta(days=30)  # the bell only lists the last 30 days, so older alerts are never clicked
+_ROOT_PARENTS = ('epic', 'feature', 'portfolio')
+_TITLE_EXTERNAL_ID = re.compile(r'Compliance Failure: (.+)$')
+_ITEM_FIELDS = ('id', 'external_id', 'source_config_id', 'item_type', 'parent_id', 'sprint_id')
+
+
+def relink_alerts(alerts, source_id=None, dry_run=False):
+    """Point compliance alerts (read ones too) at the row the Compliance screen lists, so a click opens it:
+    - item id gone (re-imported under a new id) -> the item with the title's external id in the same project;
+      old id kept as data.old_work_item_id
+    - sub-task (the old per-save signal alerted those) -> its story; sub-task id kept as data.source_work_item_id
+    - sprint/project -> the story's current ones (a failing item carries over to the next sprint)
+    Bugs, epics and vanished items have no row there and are left alone. source_id limits writes to that
+    source's items (the per-sync call). Returns a Counter of outcomes. bulk_update sends no post_save, so
+    nothing is re-broadcast."""
+    from configuration.models import SourceConfiguration
+    from data.models import WorkItem
+    from notifications.models import Notification
+
+    rows = list(alerts.only('id', 'title', 'data'))
+    project_of = dict(SourceConfiguration.objects.values_list('id', 'project_id'))
+    ids = {(n.data or {}).get('work_item_id') for n in rows}
+    items = {w['id']: w for w in WorkItem.objects.filter(id__in=[i for i in ids if isinstance(i, int)])
+             .values(*_ITEM_FIELDS)}
+
+    # Gone ids: find the re-imported item by (project, external id from the title).
+    wanted = {}
+    for n in rows:
+        data = n.data or {}
+        match = _TITLE_EXTERNAL_ID.search(n.title or '')
+        if data.get('work_item_id') not in items and match:
+            wanted[n.id] = (data.get('project_id'), match.group(1).strip())
+    by_external = {}
+    for w in WorkItem.objects.filter(external_id__in={e for _, e in wanted.values()}).values(*_ITEM_FIELDS):
+        by_external.setdefault((project_of.get(w['source_config_id']), w['external_id']), w)
+        items[w['id']] = w
+
+    # Load parent chains so sub-tasks can climb to their story.
+    pending = {w['parent_id'] for w in items.values()} - set(items) - {None}
+    while pending:
+        found = {w['id']: w for w in WorkItem.objects.filter(id__in=pending).values(*_ITEM_FIELDS)}
+        items.update(found)
+        pending = {w['parent_id'] for w in found.values()} - set(items) - {None}
+
+    def story_of(w):
+        seen = set()
+        while w['parent_id'] in items and w['id'] not in seen:
+            seen.add(w['id'])
+            parent = items[w['parent_id']]
+            if parent['item_type'] in _ROOT_PARENTS:
+                break
+            w = parent
+        return w
+
+    counts, stale = Counter(), []
+    for n in rows:
+        data = n.data or {}
+        old_id = data.get('work_item_id')
+        item = items.get(old_id) if isinstance(old_id, int) else None
+        if item is None:
+            item = by_external.get(wanted.get(n.id))
+        if item is None:
+            counts['item gone'] += 1
+            continue
+        story = story_of(item)
+        if (story['item_type'] or '').lower() == 'bug' or story['item_type'] in _ROOT_PARENTS:
+            counts['bug/epic, not listed'] += 1
+            continue
+        if source_id is not None and story['source_config_id'] != source_id:
+            continue
+        new = {**data, 'work_item_id': story['id'],
+               'project_id': project_of.get(story['source_config_id'], data.get('project_id'))}
+        if story['sprint_id']:
+            new['sprint_id'] = story['sprint_id']
+        if item['id'] != old_id and old_id is not None:
+            new.setdefault('old_work_item_id', old_id)
+        if story['id'] != item['id']:
+            new.setdefault('source_work_item_id', item['id'])
+        if new == data:
+            counts['already right'] += 1
+            continue
+        if item['id'] != old_id:
+            counts['re-imported item re-linked'] += 1
+        elif story['id'] != item['id']:
+            counts['sub-task -> story'] += 1
+        else:
+            counts['sprint/project updated'] += 1
+        n.data = new
+        stale.append(n)
+    if not dry_run:
+        Notification.objects.bulk_update(stale, ['data'], batch_size=500)
+    return counts
+
+
+# AI GENERATED CODE END
 def notify_compliance_failures(source_id: int) -> int:
     """Notify every assignee (or, if it has none, its PM) of a failing story once per violation episode +
     their failure set, and mark alerts read once they're stale (item fixed, or superseded by a newer alert). Returns count sent."""
@@ -92,6 +197,12 @@ def notify_compliance_failures(source_id: int) -> int:
     cutoff = timezone.now() - SPRINT_GRACE
     lookup, canon_id, qa_ids = _recipients(tenant)
     alerts = Notification.objects.filter(tenant=tenant, notification_type=Notification.TYPE_COMPLIANCE_FAILURE)
+    # AI GENERATED CODE START
+    try:  # stale links must never stop this sync's alerts
+        relink_alerts(alerts.filter(created_at__gte=timezone.now() - ALERT_WINDOW), source_id=source_id)
+    except Exception:
+        logger.exception("Refreshing compliance alert links failed for source %s", source_id)
+    # AI GENERATED CODE END
 
     # Fixed items: their alerts are no longer actionable.
     unread_ids = set(alerts.filter(is_read=False).values_list('data__work_item_id', flat=True))
@@ -140,7 +251,11 @@ def notify_compliance_failures(source_id: int) -> int:
             # Alerts from before episodes existed cover the episode they were raised in, until a
             # new-format alert exists for this item (then flag/severity changes take over).
             if not already and episode and not existing.filter(data__has_key='episode').exists():
-                already = existing.filter(~Q(data__has_key='episode'), created_at__gte=episode).exists()
+                # AI GENERATED CODE START
+                # A sub-task's alert re-linked to its story was about the sub-task, so it never covers the story.
+                already = existing.filter(~Q(data__has_key='episode'), ~Q(data__has_key='source_work_item_id'),
+                                          created_at__gte=episode).exists()
+                # AI GENERATED CODE END
             if already:
                 continue
 

@@ -69,3 +69,29 @@ class TestComplianceStage(TestCase):
     def test_todo_checks_ac_only(self):
         item = {'status': 'To Do', 'status_category': 'todo', 'item_type': 'story', 'ac_quality': 'final'}
         self.assertEqual(ComplianceEngine.check_compliance(item), (True, []))
+
+    def test_ado_issue_and_user_story_need_pr_and_signoff(self):
+        # ADO story-level items are "Issue" / "User Story"; they ship code like a Jira story.
+        for item_type in ('issue', 'user story', 'story'):
+            item = {'status': 'Done', 'status_category': 'done', 'item_type': item_type,
+                    'ac_quality': 'final', 'unit_testing_status': 'done', 'pr_links': [], 'reviewer_dmt_signoff': False}
+            ok, failures = ComplianceEngine.check_compliance(item)
+            self.assertFalse(ok)
+            self.assertEqual(failures, ['missing_pr_link', 'missing_dmt_signoff'], item_type)
+
+    def test_task_still_skips_pr_and_signoff(self):
+        item = {'status': 'Done', 'status_category': 'done', 'item_type': 'task',
+                'ac_quality': 'final', 'unit_testing_status': 'done', 'pr_links': [], 'reviewer_dmt_signoff': False}
+        self.assertEqual(ComplianceEngine.check_compliance(item), (True, []))
+
+    def test_in_testing_gets_full_checks(self):
+        # ADO "In Testing" sits in the In Progress category but is past development.
+        item = {'status': 'In Testing', 'status_category': 'in_progress', 'item_type': 'issue',
+                'ac_quality': 'final', 'unit_testing_status': 'not_started', 'pr_links': [], 'reviewer_dmt_signoff': False}
+        ok, failures = ComplianceEngine.check_compliance(item)
+        self.assertEqual(failures, ['missing_pr_link', 'unit_testing_not_done', 'missing_dmt_signoff'])
+
+    def test_plain_in_progress_still_checks_ac_only(self):
+        item = {'status': 'In Progress', 'status_category': 'in_progress', 'item_type': 'issue',
+                'ac_quality': 'final', 'unit_testing_status': 'not_started', 'pr_links': [], 'reviewer_dmt_signoff': False}
+        self.assertEqual(ComplianceEngine.check_compliance(item), (True, []))

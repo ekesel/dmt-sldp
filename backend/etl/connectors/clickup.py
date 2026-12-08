@@ -644,8 +644,17 @@ class ClickupConnector(BaseConnector):
         # Sub-tasks are never compliance targets — skip even if parent wasn't resolved yet.
         # _post_sync_linking will also bulk-clear any stale violations after all links resolve.
         if parent_id:
-            is_compliant, compliance_failures = True, []
-            violation_tracking = {'violation_history': [], 'had_violations': False, 'violations_cleared_at': None}
+            # AI GENERATED CODE START
+            # A parented task may be a story under an epic, which is a root: _recompute_root_compliance owns its
+            # result and _post_sync_linking clears real sub-tasks. Wiping the stored result here reset its
+            # violation episode every sync (a fresh alert each time, and a "compliant, never violated" row the
+            # Compliance screen hides), so only a brand-new row starts clean.
+            if WorkItem.objects.filter(source_config_id=source_id, external_id=external_id).exists():
+                compliance = {}
+            else:
+                compliance = {'dmt_compliant': True, 'compliance_failures': [], 'violation_history': [],
+                              'had_violations': False, 'violations_cleared_at': None}
+            # AI GENERATED CODE END
         else:
             threshold = self.config.get('coverage_threshold', 80.0)
             # Own AI use from the fresh fields (+ PR analysis already stored on the row), sub-tasks from the DB.
@@ -656,10 +665,11 @@ class ClickupConnector(BaseConnector):
             is_compliant, compliance_failures = ComplianceEngine.check_compliance(work_item_data, coverage_threshold=threshold)
             del work_item_data['ai_flags']
             violation_tracking = self._track_violation_history(source_id, external_id, is_compliant, compliance_failures)
+            # AI GENERATED CODE START
+            compliance = {'dmt_compliant': is_compliant, 'compliance_failures': compliance_failures, **violation_tracking}
 
-        work_item_data['dmt_compliant'] = is_compliant
-        work_item_data['compliance_failures'] = compliance_failures
-        work_item_data.update(violation_tracking)
+        work_item_data.update(compliance)
+        # AI GENERATED CODE END
 
         work_item, _ = WorkItem.objects.update_or_create(
             source_config_id=source_id,

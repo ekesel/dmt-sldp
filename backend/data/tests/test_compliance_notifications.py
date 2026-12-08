@@ -162,6 +162,142 @@ class ComplianceNotificationTest(TenantTestCase):
         self.assertEqual(self.notify(), 1)
         self.assertEqual(Notification.objects.latest('id').data['severity'], 'critical')
 
+    # AI GENERATED CODE START
+    def test_old_alert_follows_item_to_its_current_sprint(self):
+        from notifications.models import Notification
+        story = self.item('S-10', ['missing_pr_link'])
+        old = Notification.objects.create(tenant=self.tenant, user=self.user, notification_type='compliance_failure',
+                                          message='old', is_read=True,
+                                          data={'work_item_id': story.id, 'sprint_id': self.old_sprint.id})
+        self.notify()
+        old.refresh_from_db()
+        self.assertEqual((old.data['sprint_id'], old.data['project_id']), (self.sprint.id, self.src.project_id))
+
+    def test_link_refresh_failure_still_sends_alerts(self):
+        from unittest import mock
+        self.item('S-11', ['missing_pr_link'])
+        with mock.patch('data.compliance_notifications.relink_alerts', side_effect=RuntimeError('boom')), \
+                self.assertLogs('data.compliance_notifications', level='ERROR'):
+            self.assertEqual(self.notify(), 1)
+
+    def alert(self, work_item_id, title='Compliance Failure: X', **data):
+        from notifications.models import Notification
+        return Notification.objects.create(tenant=self.tenant, user=self.user, notification_type='compliance_failure',
+                                           title=title, message='old', is_read=True,
+                                           data={'work_item_id': work_item_id, 'project_id': self.src.project_id, **data})
+
+    def test_relink_reimported_item_subtask_and_skips_bug(self):
+        from data.compliance_notifications import relink_alerts
+        from notifications.models import Notification
+        story = self.item('S-30', ['missing_pr_link'])
+        sub = self.item('T-30', ['missing_pr_link'], parent=story)
+        bug = self.item('B-30', ['missing_pr_link'], item_type='bug')
+        gone = self.alert(999999, title='Compliance Failure: S-30', sprint_id=self.old_sprint.id)
+        from_sub = self.alert(sub.id)
+        from_bug = self.alert(bug.id)
+        lost = self.alert(888888, title='Compliance Failure: NOPE')
+
+        counts = relink_alerts(Notification.objects.all(), dry_run=True)
+        self.assertEqual((counts['re-imported item re-linked'], counts['sub-task -> story'], counts['item gone']), (1, 1, 1))
+        gone.refresh_from_db()
+        self.assertEqual(gone.data['work_item_id'], 999999)              # dry run wrote nothing
+
+        relink_alerts(Notification.objects.all())
+        for n in (gone, from_sub, from_bug, lost):
+            n.refresh_from_db()
+        self.assertEqual((gone.data['work_item_id'], gone.data['old_work_item_id'], gone.data['sprint_id']),
+                         (story.id, 999999, self.sprint.id))
+        self.assertEqual((from_sub.data['work_item_id'], from_sub.data['source_work_item_id']), (story.id, sub.id))
+        self.assertEqual((from_bug.data['work_item_id'], lost.data['work_item_id']), (bug.id, 888888))
+
+    def test_clickup_resync_keeps_epic_child_episode(self):
+        from etl.connectors.clickup import ClickupConnector
+        epic = self.item('E-40', [], item_type='epic')
+        story = self.item('S-40', ['missing_pr_link'], parent=epic, status_category='in_progress', had_violations=True)
+        story.refresh_from_db()
+        history = story.violation_history
+        self.assertEqual(self.notify(), 1)
+
+        ms = str(int(timezone.now().timestamp() * 1000))
+        connector = ClickupConnector({'api_key': 'x'})
+        connector.identity_resolver = type('R', (), {'resolve': staticmethod(lambda e: e)})()
+        connector._sync_task({'id': 'S-40', 'name': 'S-40', 'parent': 'E-40', 'date_created': ms,
+                              'date_updated': ms, 'status': {'status': 'in progress'}}, self.src.id, self.sprint)
+        story.refresh_from_db()
+        self.assertEqual((story.dmt_compliant, story.had_violations, story.violation_history), (False, True, history))
+        self.assertEqual(self.notify(), 0)                              # same episode: no fresh alert
+
+    def test_bubbled_fields_dont_exempt_epic_child_story(self):
+        from etl.connectors.clickup import ClickupConnector
+        epic = self.item('E-41', [], item_type='epic')
+        story = self.item('S-41', ['missing_pr_link'], parent=epic, status_category='in_progress', had_violations=True)
+        story.refresh_from_db()
+        history = story.violation_history
+        self.assertEqual(self.notify(), 1)
+
+        ClickupConnector({'api_key': 'x'})._apply_to_item(story, [], {'unit_testing_status': 'in_progress'}, 'subtask')
+        story.refresh_from_db()
+        self.assertFalse(story.dmt_compliant)                          # still failing, not exempt
+        self.assertEqual(len(story.violation_history), 1)              # same episode, still open
+        self.assertEqual((story.violation_history[0]['detected_at'], story.violation_history[0]['cleared_at']),
+                         (history[0]['detected_at'], None))
+
+    def test_relink_without_old_id_and_source_filter(self):
+        from configuration.models import SourceConfiguration
+        from data.compliance_notifications import relink_alerts
+        from notifications.models import Notification
+        story = self.item('S-33', ['missing_pr_link'])
+        no_id = self.alert(None, title='Compliance Failure: S-33')
+        other = SourceConfiguration.objects.create(project=self.src.project, source_type='jira', name='J2',
+                                                   base_url='https://j2.test')
+        relink_alerts(Notification.objects.all(), source_id=other.id)   # another source's sync: hands off
+        no_id.refresh_from_db()
+        self.assertIsNone(no_id.data['work_item_id'])
+        relink_alerts(Notification.objects.all(), source_id=self.src.id)
+        no_id.refresh_from_db()
+        self.assertEqual(no_id.data['work_item_id'], story.id)
+        self.assertNotIn('old_work_item_id', no_id.data)
+
+    def test_subtask_alert_moved_to_story_does_not_silence_story_alert(self):
+        from notifications.models import Notification
+        story = self.item('S-31', ['missing_pr_link'])
+        sub = self.item('T-31', ['missing_pr_link'], parent=story)
+        self.alert(sub.id)                                                 # legacy, no episode, newer than the episode
+        self.assertEqual(self.notify(), 1)
+        self.assertTrue(Notification.objects.filter(data__work_item_id=story.id, data__has_key='episode').exists())
+
+    def test_relink_command_dry_run_then_apply(self):
+        from io import StringIO
+        from django.core.management import call_command
+        story = self.item('S-32', ['missing_pr_link'])
+        n = self.alert(777777, title='Compliance Failure: S-32')
+        out = StringIO()
+        call_command('relink_compliance_alerts', '--dry-run', stdout=out)
+        self.assertIn('re-imported item re-linked: 1', out.getvalue())
+        n.refresh_from_db()
+        self.assertEqual(n.data['work_item_id'], 777777)
+        call_command('relink_compliance_alerts', stdout=StringIO())
+        n.refresh_from_db()
+        self.assertEqual(n.data['work_item_id'], story.id)
+
+    def test_flag_list_returns_target_page_for_linked_item(self):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+        from data.views import ComplianceFlagListView
+        items = [self.item(f'S-2{i}', ['missing_pr_link']) for i in range(3)]
+
+        def get(**params):
+            request = APIRequestFactory().get('/', {'project_id': self.src.project_id, 'sprint_id': self.sprint.id,
+                                                    'page_size': 1, **params})
+            force_authenticate(request, user=self.user)
+            return ComplianceFlagListView.as_view()(request).data
+
+        for item in items:  # one flag per item, one per page: target_page must be the page that lists it
+            page = get(work_item_id=item.id)['target_page']
+            self.assertEqual(get(page=page)['data'][0]['work_item_id'], item.id)
+        self.assertIsNone(get(work_item_id=999999)['target_page'])      # not in this list
+        self.assertNotIn('target_page', get())                          # no link, no key
+    # AI GENERATED CODE END
+
     def test_bubbling_keeps_story_pr_links(self):
         from etl.connectors.clickup import ClickupConnector
         story = self.item('S-6', [], pr_links=['https://git/pr/1'])

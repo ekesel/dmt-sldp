@@ -71,11 +71,16 @@ class BaseConnector(ABC):
         external_id: str,
         new_compliant: bool,
         new_failures: list,
+        defer_rolled_up: bool = True,
     ) -> dict:
         """
         Compare the incoming compliance result against the stored record and
         maintain a chronological violation history.  Returns a dict of fields
         to merge into the WorkItem update_or_create defaults.
+
+        defer_rolled_up (the connectors' per-item call): for a root story with sub-tasks, return
+        its stored compliance unchanged and leave the decision to the post-sync recheck, which
+        passes False.
         """
         from data.models import WorkItem
         from django.utils import timezone
@@ -84,6 +89,18 @@ class BaseConnector(ABC):
 
         try:
             existing = WorkItem.objects.get(source_config_id=source_id, external_id=external_id)
+            if defer_rolled_up and self._compliance_settled_after_rollup(existing):
+                # Its DMT fields come from its sub-tasks, which this sync rolls up again before
+                # re-checking it. Judging it now on the story's own fields logged a violation that
+                # the rollup cleared seconds later, on every sync (a false "fixed later"). Keep the
+                # last result; _post_sync_attribution / _recompute_root_compliance settle it.
+                return {
+                    'dmt_compliant': existing.dmt_compliant,
+                    'compliance_failures': existing.compliance_failures,
+                    'violation_history': existing.violation_history,
+                    'had_violations': existing.had_violations,
+                    'violations_cleared_at': existing.violations_cleared_at,
+                }
         except WorkItem.DoesNotExist:
             # Brand-new item
             history = []
@@ -283,6 +300,20 @@ class BaseConnector(ABC):
                 found.add('ai_usage_not_reported')
         return [f for f in self._AI_FLAGS if f in found]
 
+    def _compliance_settled_after_rollup(self, item) -> bool:
+        """
+        True for a stored root item with sub-tasks: the post-sync rollup rewrites its DMT fields and
+        _recompute_root_compliance re-checks it (same root filter as there), so the per-item result
+        the connector computes from the story's own fields is only an intermediate one.
+        """
+        if item.dmt_compliant is None or item.deleted_at is not None:
+            return False
+        if item.item_type in ['epic', 'feature', 'portfolio', *self._compliance_exempt_types]:
+            return False
+        if item.parent_id is not None and item.parent.item_type not in ['epic', 'feature', 'portfolio']:
+            return False
+        return item.subtasks.filter(deleted_at__isnull=True).exists()
+
     def _recompute_root_compliance(self, source_id: int):
         """
         Re-run compliance on every root item from its stored fields.
@@ -316,7 +347,8 @@ class BaseConnector(ABC):
             })
             if is_compliant == item.dmt_compliant and failures == (item.compliance_failures or []):
                 continue
-            history = self._track_violation_history(source_id, item.external_id, is_compliant, failures)
+            history = self._track_violation_history(source_id, item.external_id, is_compliant, failures,
+                                                    defer_rolled_up=False)
             WorkItem.objects.filter(pk=item.pk).update(
                 dmt_compliant=is_compliant, compliance_failures=failures, **history
             )
@@ -415,11 +447,17 @@ class BaseConnector(ABC):
         if reviewer_dmt_signoff:
             dmt_updates['reviewer_dmt_signoff'] = True
         if unit_testing_statuses:
-            priority = ['done', 'exception_approved', 'in_progress', 'not_started']
-            for p in priority:
-                if p in unit_testing_statuses:
-                    dmt_updates['unit_testing_status'] = p
-                    break
+            # An approved exception waives every DMT check, so the story only inherits it when all of
+            # its sub-tasks have one. Otherwise one exempt sub-task made the whole story compliant
+            # while its other sub-tasks were untested (and its own AC Quality was empty).
+            others = [s for s in unit_testing_statuses if s != 'exception_approved']
+            if not others:
+                dmt_updates['unit_testing_status'] = 'exception_approved'
+            else:
+                for p in ['done', 'in_progress', 'not_started']:
+                    if p in others:
+                        dmt_updates['unit_testing_status'] = p
+                        break
 
         return list(contributions.values()), dmt_updates
 
@@ -463,7 +501,11 @@ class BaseConnector(ABC):
         if dmt_changed:
             # Re-evaluate compliance with the updated DMT fields
             item_data = {
-                'parent': item.parent_id,
+                # AI GENERATED CODE START
+                # Only roots get here: an epic parent must not make a story exempt (that closed its episode,
+                # then _recompute_root_compliance re-opened it as a new one and re-alerted). Exempt types stay exempt.
+                'parent': item.item_type in self._compliance_exempt_types,
+                # AI GENERATED CODE END
                 'item_type': item.item_type,
                 'status': item.status,
                 'status_category': item.status_category,
