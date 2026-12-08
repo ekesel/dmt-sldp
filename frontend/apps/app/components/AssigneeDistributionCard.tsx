@@ -281,11 +281,7 @@ export function AssigneeDistributionCard({ assignees, loading, sprintRangeLabel 
                 <span className="flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 text-warning" /> In Progress</span>
                 <span className="flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 text-green-500" /> Completed</span>
                 <span className="flex items-center gap-1.5"><Clock className="w-3.5 h-3.5 text-primary" /> Avg Cycle</span>
-                {sortedAssignees.some(isWarningVisible) && (
-                    <span className="flex items-center gap-1.5 text-destructive font-bold">
-                        <AlertTriangle className="w-3.5 h-3.5" /> 0% Allocation
-                    </span>
-                )}
+               
                 <span className="flex items-center gap-1.5 sm:ml-auto"><UserCheck className="w-3.5 h-3.5 text-accent" /> Portal access</span>
             </div>
         </div>
