@@ -95,3 +95,31 @@ class TestComplianceStage(TestCase):
         item = {'status': 'In Progress', 'status_category': 'in_progress', 'item_type': 'issue',
                 'ac_quality': 'final', 'unit_testing_status': 'not_started', 'pr_links': [], 'reviewer_dmt_signoff': False}
         self.assertEqual(ComplianceEngine.check_compliance(item), (True, []))
+
+# BY AI
+class TestExceptionApprovedIsNotExempt(TestCase):
+    """'Exception Approved' no longer exempts an item: every normal check still runs."""
+
+    def test_done_item_with_exception_fails_every_check(self):
+        item = {'status': 'Done', 'status_category': 'done', 'item_type': 'issue',
+                'ac_quality': '', 'unit_testing_status': 'exception_approved', 'pr_links': [], 'reviewer_dmt_signoff': False}
+        ok, failures = ComplianceEngine.check_compliance(item)
+        self.assertFalse(ok)
+        self.assertEqual(failures, ['missing_ac_quality', 'missing_pr_link', 'unit_testing_not_done', 'missing_dmt_signoff'])
+
+    def test_exception_counts_as_unit_testing_not_done(self):
+        item = {'status': 'Done', 'status_category': 'done', 'item_type': 'story',
+                'ac_quality': 'final', 'unit_testing_status': 'exception_approved',
+                'pr_links': ['https://example.com/pr/1'], 'reviewer_dmt_signoff': True}
+        self.assertEqual(ComplianceEngine.check_compliance(item), (False, ['unit_testing_not_done']))
+
+    def test_in_progress_item_with_exception_still_needs_ac(self):
+        item = {'status': 'In Progress', 'status_category': 'in_progress', 'item_type': 'issue',
+                'ac_quality': '', 'unit_testing_status': 'exception_approved', 'pr_links': [], 'reviewer_dmt_signoff': False}
+        self.assertEqual(ComplianceEngine.check_compliance(item), (False, ['missing_ac_quality']))
+
+    def test_backlog_and_subtasks_stay_exempt(self):
+        base = {'item_type': 'issue', 'ac_quality': '', 'unit_testing_status': 'exception_approved',
+                'pr_links': [], 'reviewer_dmt_signoff': False}
+        self.assertEqual(ComplianceEngine.check_compliance({**base, 'status': 'Backlog', 'status_category': 'todo'}), (True, []))
+        self.assertEqual(ComplianceEngine.check_compliance({**base, 'status': 'Done', 'status_category': 'done', 'parent': 'X'}), (True, []))

@@ -130,12 +130,9 @@ class ComplianceEngine:
         item_type = (work_item_data.get('item_type') or '').lower().strip()
         if item_type in ComplianceEngine._STORY_TYPES:
             item_type = 'story'
+        # 'exception_approved' is NOT an exemption: the item gets every normal check, and since it is
+        # not 'done' it fails unit_testing_not_done at the advanced stage (aligned with QA's rule set).By Ai
         unit_testing_status = work_item_data.get('unit_testing_status')
-        has_exception = unit_testing_status == 'exception_approved'
-
-        # Exception approved = blanket exemption from all DMT checks
-        if has_exception:
-            return True, []
 
         # ── Stage: TODO and beyond ───────────────────────────────────────────
         # AC Quality must be set the moment an item is picked up
