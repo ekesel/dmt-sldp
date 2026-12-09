@@ -400,15 +400,18 @@ def workload_note(items, ideal_min, ideal_max, sprints):
 def allocation_note(allocations, project=None, share=None):
     """
     Badge tooltip line 2: the allocation the capacity used, nothing else.
-    Project view (project = its name): '80% on OCS', share = average over the viewed sprints; None = not
-    allocated there. All Projects: 'OCS 80% · DMT 10%'. Not allocated: 'Counted at 100%'.
+    Project view (project = its name): 'Avg 80% on OCS', share = average over the viewed sprints; None = not
+    allocated there. All Projects: 'Avg allocation: OCS 80% · DMT 10%'. Not allocated: 'Counted at 100%'.
     Allocation problems (missing months, under 100%) are only in allocation_warning (the warning icon).
     """
+    # AI GENERATED CODE START
+    # 'Avg' label: the share is the average over the viewed sprints.
     if project:
-        return f'{share}% on {project}' if share else 'Counted at 100%'
+        return f'Avg {share}% on {project}' if share else 'Counted at 100%'
     if not allocations:
         return 'Counted at 100%'
-    return ' · '.join(f"{a['project']} {a['percent']}%" for a in allocations)
+    return 'Avg allocation: ' + ' · '.join(f"{a['project']} {a['percent']}%" for a in allocations)
+    # AI GENERATED CODE END
 
 
 def allocation_warning(allocations, unset_project=None, gaps=None):
