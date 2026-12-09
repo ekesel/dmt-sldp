@@ -284,10 +284,23 @@ class EffectiveDatedCapacityTests(SimpleTestCase):
         alloc = [((2026, 8), {'a': 0.5}), ((2026, 10), {'b': 0.4}), ((2026, 11), {'a': 0.8, 'b': 0.4})]
         days = [date(2026, 9, 5), date(2026, 10, 2), date(2026, 11, 3)]
         caps = member_capacity(['a', 'b', 'c'], days, [], {}, alloc)
-        self.assertAlmostEqual(caps['a'][0], 0.5 + 0.5 + 0.8)  # not in October's sheet: August's 50%, not 100%
+        # AI GENERATED CODE START
+        self.assertAlmostEqual(caps['a'][0], 0.5 + 1.0 + 0.8)  # not in October's sheet: 0% then, counted at 100%
+        # AI GENERATED CODE END
         self.assertAlmostEqual(caps['b'][0], 0.4 + 0.4 + 0.4)  # joined in October: September uses its first month
         self.assertAlmostEqual(caps['c'][0], 3.0)  # never allocated = 100%
 
+    # AI GENERATED CODE START
+    def test_joined_later_is_not_a_gap(self):
+        from data.analytics.workload import allocation_gaps
+        tl = [((2026, 9), {'x': 1.0}), ((2026, 10), {'v': 1.0, 'e': 0.5}), ((2026, 11), {'v': 1.0})]
+        days = [date(2026, 9, 29), date(2026, 10, 13), date(2026, 11, 10)]
+        gaps = allocation_gaps([(3, 'OCS', ['v', 'e', 'n'], days, tl)])
+        self.assertNotIn('v', gaps)  # first share in October: September is before joining, not a gap
+        self.assertEqual([g['month'] for g in gaps['e']], ['2026-11'])  # missing after joining: still a gap
+        self.assertEqual(len(gaps['n']), 3)  # never allocated: every published month flagged
+
+    # AI GENERATED CODE END
     def test_left_project_is_not_a_gap(self):
         from data.analytics.workload import allocation_for
         alloc = [((2026, 7), {'a': 0.8}), ((2026, 8), {'b': 1.0}), ((2026, 9), {'b': 1.0})]
@@ -586,7 +599,9 @@ class TeamWorkloadWindowTest(TenantTestCase):
         self.assertEqual((rows['both@x.test']['ideal_min'], rows['both@x.test']['ideal_max']), (4, 5))  # 2 + 2 .. 3 + 3 - 1
         self.assertEqual(rows['both@x.test']['workload_status'], 'Overloaded')  # 6 items = overload
         self.assertEqual(rows['both@x.test']['workload_note'], '6 tasks · ideal 4–5')
-        self.assertEqual(rows['both@x.test']['allocation_note'], 'X 50% · Y 50%')
+        # AI GENERATED CODE START
+        self.assertEqual(rows['both@x.test']['allocation_note'], 'Avg allocation: X 50% · Y 50%')
+        # AI GENERATED CODE END
 
     def test_all_projects_skips_project_without_allocation(self):
         from data.analytics.workload import workload_warnings
@@ -607,7 +622,9 @@ class TeamWorkloadWindowTest(TenantTestCase):
         self.assertEqual(rows['dev@x.test']['workload_status'], 'Overloaded')  # 6 items vs 2-2
         self.assertEqual(rows['free@x.test']['capacity'], 1.0)
         self.assertEqual(rows['dev@x.test']['allocations'], [{'project_id': x.id, 'project': 'X', 'percent': 50}])
-        self.assertEqual(rows['dev@x.test']['allocation_note'], 'X 50%')
+        # AI GENERATED CODE START
+        self.assertEqual(rows['dev@x.test']['allocation_note'], 'Avg allocation: X 50%')
+        # AI GENERATED CODE END
         self.assertFalse(rows['dev@x.test']['has_allocation'])
         self.assertEqual(rows['dev@x.test']['allocation_warning'], 'Only 50% allocated. Workload status may not be accurate.')
         self.assertEqual(rows['free@x.test']['allocation_note'], 'Counted at 100%')
@@ -627,7 +644,9 @@ class TeamWorkloadWindowTest(TenantTestCase):
         self.allocate('dev@x.test', dmt, 10)
         row = self.get({'project_id': str(ocs.id)})['dev@x.test']
         self.assertEqual(row['workload_note'], '10 tasks · ideal 3–4')
-        self.assertEqual(row['allocation_note'], '80% on OCS')  # the share the capacity used; other projects are not its reason
+        # AI GENERATED CODE START
+        self.assertEqual(row['allocation_note'], 'Avg 80% on OCS')  # the share the capacity used; other projects are not its reason
+        # AI GENERATED CODE END
         self.assertEqual([a['percent'] for a in row['allocations']], [80, 10])
 
     def test_project_view_keeps_member_missing_from_sprint_month(self):
@@ -642,8 +661,10 @@ class TeamWorkloadWindowTest(TenantTestCase):
         self.allocate('dmt@x.test', dmt, 10, month_offset=-1)
         self.items(src, last_month, 'dmt@x.test', 1)
         rows = self.get({'project_id': str(project.id), 'sprint_ids': str(last_month.id)})
-        self.assertIn('gap@x.test', rows)  # not in last month's sheet: the month before still applies
-        self.assertEqual(rows['gap@x.test']['capacity'], 0.8)
+        # AI GENERATED CODE START
+        self.assertIn('gap@x.test', rows)  # not in last month's sheet: still a member
+        self.assertEqual(rows['gap@x.test']['capacity'], 1.0)  # but 0% that month, counted at 100%
+        # AI GENERATED CODE END
         self.assertNotIn('dmt@x.test', rows)  # never allocated to OCS
 
     def test_project_view_note_when_viewed_project_not_set(self):
@@ -659,7 +680,9 @@ class TeamWorkloadWindowTest(TenantTestCase):
         with mock.patch.object(workload, 'allocation_timeline', wraps=workload.allocation_timeline) as loads:
             rows = self.get({'project_id': str(project.id)})
         self.assertEqual(loads.call_count, 2)  # OCS once (reused for the tooltip) + DMT once
-        self.assertEqual(rows['a@x.test']['allocation_note'], '100% on OCS')
+        # AI GENERATED CODE START
+        self.assertEqual(rows['a@x.test']['allocation_note'], 'Avg 100% on OCS')
+        # AI GENERATED CODE END
         new, new_src = self.project('NEW')  # no sheet at all for NEW: everyone kept, counted at 100%
         self.items(new_src, self.sprint(new_src, 3), 'b@x.test', 3)
         row = self.get({'project_id': str(new.id)})['b@x.test']
@@ -676,7 +699,9 @@ class TeamWorkloadWindowTest(TenantTestCase):
         with schema_context(self.tenant.schema_name):
             row = self.get({'project_id': str(ocs.id)})['dev@x.test']
             codes = [w['code'] for w in workload_warnings()]
-        self.assertEqual(row['allocation_note'], '80% on OCS')
+        # AI GENERATED CODE START
+        self.assertEqual(row['allocation_note'], 'Avg 80% on OCS')
+        # AI GENERATED CODE END
         self.assertNotIn('allocation_not_published', codes)
 
     def test_zero_in_a_viewed_month_is_flagged(self):
@@ -691,6 +716,9 @@ class TeamWorkloadWindowTest(TenantTestCase):
         self.items(src, old, 'aw@x.test', 1)
         self.items(src, new, 'aw@x.test', 1)
         self.items(src, new, 'ok@x.test', 1)
+        # AI GENERATED CODE START
+        self.allocate('aw@x.test', ocs, 50, month_offset=-2)  # on OCS before: last month is a gap, not joining later
+        # AI GENERATED CODE END
         self.allocate('aw@x.test', ocs, 0, month_offset=-1)
         self.allocate('ok@x.test', ocs, 100, month_offset=-1)  # last month's sheet is published
         self.allocate('aw@x.test', ocs, 50)
@@ -701,7 +729,9 @@ class TeamWorkloadWindowTest(TenantTestCase):
         last = old.start_date.astimezone(timezone.get_current_timezone())
         month = f'{last.year}-{last.month:02d}'
         self.assertEqual(rows['aw@x.test']['allocation_gaps'], [{'project_id': ocs.id, 'project': 'OCS', 'month': month}])
-        self.assertEqual(rows['aw@x.test']['allocation_note'], '50% on OCS')  # the gap is only in the warning
+        # AI GENERATED CODE START
+        self.assertEqual(rows['aw@x.test']['allocation_note'], 'Avg 75% on OCS')  # gap sprint counted at 100%, then 50%
+        # AI GENERATED CODE END
         self.assertEqual(rows['ok@x.test']['allocation_gaps'], [])
         self.assertFalse(rows['aw@x.test']['has_allocation'])
         self.assertEqual(rows['aw@x.test']['allocation_warning'],
@@ -766,7 +796,40 @@ class TeamWorkloadWindowTest(TenantTestCase):
             ResourceAllocation.objects.create(developer=user, project=ocs, month=day.month, year=day.year,
                                               percentage_allocated=pct, status='PUBLISHED')
         note = self.get({'project_id': ocs.id})['av@x.test']['allocation_note']
-        self.assertEqual(note, '60% on OCS')  # 40% and 80% months averaged, as the capacity used them
+        # AI GENERATED CODE START
+        self.assertEqual(note, 'Avg 60% on OCS')  # 40% and 80% months averaged, as the capacity used them
+        # AI GENERATED CODE END
+        # AI GENERATED CODE START
+        self.assertEqual(self.get()['av@x.test']['allocation_note'], 'Avg allocation: OCS 60%')  # All Projects: same average
+        # AI GENERATED CODE END
+
+    # AI GENERATED CODE START
+    def test_project_view_gap_at_latest_sprint_is_not_unset(self):
+        ocs, src = self.project('OCS')
+        old, new = self.sprint(src, timezone.localdate().day + 10), self.sprint(src, 1)
+        self.items(src, old, 'gap@x.test', 2)
+        self.items(src, new, 'gap@x.test', 2)
+        self.items(src, new, 'ok@x.test', 1)
+        self.allocate('gap@x.test', ocs, 80, month_offset=-1)
+        self.allocate('ok@x.test', ocs, 100)  # this month's sheet is published without gap
+        row = self.get({'project_id': str(ocs.id)})['gap@x.test']
+        # AI GENERATED CODE START
+        self.assertEqual(row['allocation_note'], 'Avg 90% on OCS')  # 80% then the gap counted at 100%
+        # AI GENERATED CODE END
+        self.assertNotIn('No allocation on OCS', row['allocation_warning'] or '')
+
+    def test_all_projects_note_skips_project_the_capacity_dropped(self):
+        x, src_x = self.project('X')
+        y, src_y = self.project('Y')
+        self.items(src_x, self.sprint(src_x, timezone.localdate().day + 10), 'dev@x.test', 2)
+        self.items(src_y, self.sprint(src_y, 1), 'dev@x.test', 2)
+        self.allocate('dev@x.test', x, 80, month_offset=-1)
+        self.allocate('other@x.test', x, 100)  # this month's X sheet is out without dev: left X
+        self.allocate('dev@x.test', y, 100)
+        # AI GENERATED CODE START
+        self.assertEqual(self.get()['dev@x.test']['allocation_note'], 'Avg allocation: Y 100%')  # X adds no capacity, so not listed
+        # AI GENERATED CODE END
+    # AI GENERATED CODE END
 
 
 class WorkingDaysTest(SimpleTestCase):

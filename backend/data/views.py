@@ -1717,6 +1717,9 @@ class AssigneeDistributionView(APIView):
             get_workload_settings, team_workload, workload_items, co_assigned, allocation_timeline, allocation_for, sprint_day,
             member_allocations, workload_note, allocation_note, allocation_gaps, with_carried_over, workload_bucket,
             allocation_warning, average_allocation, settings_timeline,
+            # AI GENERATED CODE START
+            capacity_parts,
+            # AI GENERATED CODE END
         )
         settings_tl = settings_timeline()  # read once: every settings lookup below is by day off this timeline
         workload_settings = get_workload_settings(timeline=settings_tl)
@@ -1905,9 +1908,29 @@ class AssigneeDistributionView(APIView):
                 timelines = {int(project_id): alloc_tl}
                 unset_project = Project.objects.filter(id=project_id).values_list('name', flat=True).first()
                 gap_parts = [(int(project_id), unset_project, [r['email'] for r in result], days, alloc_tl)]
-        allocations = member_allocations([r['email'] for r in result], ref_day, timelines)
+        # AI GENERATED CODE START
+        # Current month's allocation (latest published month <= today): feeds the missing-allocation warning.
+        allocations = member_allocations([r['email'] for r in result], timezone.localdate(), timelines)
+        # AI GENERATED CODE END
         use_allocation = get_workload_settings(ref_day, settings_tl)['use_allocation']
         gaps = allocation_gaps(gap_parts) if use_allocation else {}
+        # AI GENERATED CODE START
+        # All Projects tooltip: per project the average share over its viewed sprints (what the capacity used),
+        # only projects the person worked on and was ever allocated to in those sprints.
+        avg_allocations = {}
+        if parts is not None:
+            # Same projects the capacity counted (team_workload drops never-allocated ones).
+            counted = capacity_parts([(keys, d, tl) for _, _, keys, d, tl in gap_parts], settings_tl, timezone.localdate())
+            for (proj_id, name, _, proj_days, tl), (keys, _, _) in zip(gap_parts, counted):
+                for k in keys:
+                    if not any(allocation_for(tl, k, d) for d in proj_days):
+                        continue
+                    share = average_allocation(tl, k, proj_days, settings_tl)
+                    if share:
+                        avg_allocations.setdefault(k, []).append({'project_id': proj_id, 'project': name, 'percent': share})
+            for rows in avg_allocations.values():
+                rows.sort(key=lambda a: (-a['percent'], a['project']))
+        # AI GENERATED CODE END
         for r in result:
             r['todo'] = r['total'] - r['in_progress'] - r['completed']
             r['seniority'] = levels.get(r['email']) or 'mid'
@@ -1915,7 +1938,12 @@ class AssigneeDistributionView(APIView):
             r['workload_status'] = r.pop('status')
             r['allocations'] = allocations.get(r['email'], [])
             r['workload_note'] = workload_note(r['total'], r['ideal_min'], r['ideal_max'], sprint_count) if r['workload_status'] else None
-            unset = unset_project and use_allocation and not allocation_for(alloc_tl, r['email'], ref_day)
+            # AI GENERATED CODE START
+            # Unset = no share on any viewed sprint (a gap at the latest one alone is not unset).
+            unset = unset_project and use_allocation and not any(
+                allocation_for(alloc_tl, r['email'], d) for d in (days or [ref_day])
+            )
+            # AI GENERATED CODE END
             r['allocation_gaps'] = gaps.get(r['email'], [])
             # Badge tooltip line 2 = the allocation the capacity used. Project view: the average share over the
             # viewed sprints (each sprint uses its month's share). Allocation off: nothing to say.
@@ -1925,7 +1953,9 @@ class AssigneeDistributionView(APIView):
                 share = None if unset else average_allocation(alloc_tl, r['email'], days or [ref_day], settings_tl)
                 r['allocation_note'] = allocation_note(r['allocations'], unset_project or 'this project', share)
             else:
-                r['allocation_note'] = allocation_note(r['allocations'])
+                # AI GENERATED CODE START
+                r['allocation_note'] = allocation_note(avg_allocations.get(r['email'], []))
+                # AI GENERATED CODE END
             # Missing-allocation icon: hover shows allocation_warning.
             warning = allocation_warning(r['allocations'], unset_project if unset else None, r['allocation_gaps']) if use_allocation else None
             r['has_allocation'] = warning is None
