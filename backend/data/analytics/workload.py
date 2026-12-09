@@ -434,7 +434,55 @@ def allocation_warning(allocations, unset_project=None, gaps=None):
     return ' · '.join(parts) + '. Workload status may not be accurate.'
 
 
-def average_allocation(timeline, key, days, settings_tl=None):
+# AI GENERATED CODE START
+def allocation_totals():
+    """
+    {lowercased email or alias: {(year, month): total published share over all this tenant's projects}}:
+    what a person is allocated to in all, per published month.
+    """
+    from collections import defaultdict
+    from django.db import connection
+    from users.models import ResourceAllocation
+    from .identity_resolver import IdentityResolver
+
+    rows = list(
+        ResourceAllocation.objects.filter(
+            status='PUBLISHED', percentage_allocated__gt=0, project__tenant__schema_name=connection.schema_name,
+        ).values_list('year', 'month', 'developer__email', 'percentage_allocated')
+    )
+    per_email = defaultdict(lambda: defaultdict(float))
+    for year, month, email, pct in rows:
+        if email:
+            per_email[email.strip().lower()][(year, month)] += float(pct) / 100
+    if not per_email:
+        return {}
+    resolver = IdentityResolver()
+    resolver.load()
+    out = {}
+    for email, months in per_email.items():
+        for key in set(resolver.all_aliases(resolver.resolve(email))) | {email}:
+            out.setdefault(key.lower(), dict(months))
+    return out
+
+
+def capacity_share(timeline, key, day, totals=None):
+    """
+    Share the capacity uses on `day`: the allocation; not allocated = 100%. Except a month the person was on
+    the project before but its sheet is out without them (gap / left) while totals are given: what their other
+    projects leave free that month (100% - their total), floored by the caller's min_allocation.
+    """
+    share = allocation_for(timeline, key, day)
+    if share:
+        return share
+    month = (day.year, day.month)
+    if totals is not None and any(m < month and mp.get(key) for m, mp in timeline):
+        # ponytail: that month's published rows only; another project's unpublished sheet there counts as 0%.
+        return max(1.0 - totals.get(key, {}).get(month, 0.0), 0.0)
+    return 1.0
+
+
+# AI GENERATED CODE END
+def average_allocation(timeline, key, days, settings_tl=None, totals=None):
     """
     Percent share of `key` the capacity used on average over the sprints judged on `days` (same floor and
     100%-when-unallocated rule as member_capacity); None when allocation is off on every one of those days.
@@ -443,11 +491,13 @@ def average_allocation(timeline, key, days, settings_tl=None):
     for day in days:
         s = get_workload_settings(day, settings_tl)
         if s['use_allocation']:
-            shares.append(min(max(allocation_for(timeline, key, day) or 1.0, s['min_allocation'] / 100), 1.0))
+            # AI GENERATED CODE START
+            shares.append(min(max(capacity_share(timeline, key, day, totals), s['min_allocation'] / 100), 1.0))
+            # AI GENERATED CODE END
     return round(sum(shares) / len(shares) * 100) if shares else None
 
 
-def member_capacity(keys, days, settings_tl, levels, alloc_tl=None):
+def member_capacity(keys, days, settings_tl, levels, alloc_tl=None, totals=None):
     """
     {key: (capacity, ideal_low, ideal_high)} summed over the sprints, one judging `day` each: every sprint
     uses the level, weights, limits and allocation in effect on its day. alloc_tl None = allocation not used.
@@ -459,7 +509,9 @@ def member_capacity(keys, days, settings_tl, levels, alloc_tl=None):
         for day, s in per_day:
             alloc = 1.0
             if alloc_tl is not None and s['use_allocation']:
-                alloc = allocation_for(alloc_tl, k, day) or 1.0  # never allocated to the project = 100%
+                # AI GENERATED CODE START
+                alloc = capacity_share(alloc_tl, k, day, totals)  # never allocated = 100%; gap = what's left free
+                # AI GENERATED CODE END
             alloc = min(max(alloc, s['min_allocation'] / 100), 1.0)
             c = (s['seniority_weights'].get(level_on(levels.get(k), day) or 'mid') or 1.0) * alloc
             cap += c
@@ -489,7 +541,7 @@ def capacity_parts(parts, settings_tl, today):
 
 
 # AI GENERATED CODE END
-def team_workload(counts, days, alloc_tl=None, settings_tl=None, resolver=None, parts=None):
+def team_workload(counts, days, alloc_tl=None, settings_tl=None, resolver=None, parts=None, totals=None):
     """
     Classify a team over sprints judged on `days` (empty = today).
     parts: [(keys, days, alloc_tl), ...] for a team spread over several projects (All Projects): each member's
@@ -514,7 +566,7 @@ def team_workload(counts, days, alloc_tl=None, settings_tl=None, resolver=None, 
     capacity = {}
     for keys, part_days, part_alloc in parts:
         part_keys = [k for k in keys if counts.get(k, 0) > 0]
-        for k, (cap, low, high) in member_capacity(part_keys, list(part_days) or [today], settings_tl, levels, part_alloc).items():
+        for k, (cap, low, high) in member_capacity(part_keys, list(part_days) or [today], settings_tl, levels, part_alloc, totals).items():
             prev = capacity.get(k, (0.0, 0.0, 0.0))
             capacity[k] = (prev[0] + cap, prev[1] + low, prev[2] + high)
     missing = [k for k in active if k not in capacity]

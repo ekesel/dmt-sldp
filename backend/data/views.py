@@ -728,6 +728,9 @@ def _inject_workload(data_list, resolved_id, project_id=None):
     from .analytics.workload import (
         get_workload_settings, team_workload, workload_items, latest_sprint_ids_per_project, allocation_timeline,
         sprint_day, settings_timeline, workload_bucket,
+        # AI GENERATED CODE START
+        allocation_totals,
+        # AI GENERATED CODE END
     )
     
     # 1. Fetch all linked email aliases (GitHub, Jira, etc.) of the developer
@@ -799,7 +802,9 @@ def _inject_workload(data_list, resolved_id, project_id=None):
         for row in rows:
             team_counts[resolver.resolve(row['assignee_email'].strip().lower()).lower()] += row['n']
         team_counts[me] = total_tasks
-        workload = team_workload(team_counts, days, alloc_tl, settings_tl, resolver)[0].get(me, {'percentile': None, 'status': 'Underutilised', 'effective_load': 0})
+        # AI GENERATED CODE START
+        workload = team_workload(team_counts, days, alloc_tl, settings_tl, resolver, totals=allocation_totals())[0].get(me, {'percentile': None, 'status': 'Underutilised', 'effective_load': 0})
+        # AI GENERATED CODE END
         workload_status = workload['status']
             
         # 6. Inject the workload data into the response item
@@ -1718,7 +1723,7 @@ class AssigneeDistributionView(APIView):
             member_allocations, workload_note, allocation_note, allocation_gaps, with_carried_over, workload_bucket,
             allocation_warning, average_allocation, settings_timeline,
             # AI GENERATED CODE START
-            capacity_parts,
+            capacity_parts, allocation_totals,
             # AI GENERATED CODE END
         )
         settings_tl = settings_timeline()  # read once: every settings lookup below is by day off this timeline
@@ -1887,7 +1892,10 @@ class AssigneeDistributionView(APIView):
                 parts.append((keys, proj_days, allocation_timeline(proj_id)))
 
         # Workload status: items vs each member's ideal range (level x allocation per sprint); percentile = rank.
-        statuses, levels = team_workload({r['email']: r['total'] for r in result}, days, alloc_tl, settings_tl, resolver, parts=parts)
+        # AI GENERATED CODE START
+        totals = allocation_totals()  # gap months count what the person's other projects leave free
+        statuses, levels = team_workload({r['email']: r['total'] for r in result}, days, alloc_tl, settings_tl, resolver, parts=parts, totals=totals)
+        # AI GENERATED CODE END
         # Tooltip: allocation per project in the latest viewed sprint's month, and one plain line on the status.
         unset_project = None  # project view: the person has no allocation on it, so it counts at 100%
         gap_parts = []  # (project id, name, member keys, viewed days, allocation timeline)
@@ -1925,7 +1933,7 @@ class AssigneeDistributionView(APIView):
                 for k in keys:
                     if not any(allocation_for(tl, k, d) for d in proj_days):
                         continue
-                    share = average_allocation(tl, k, proj_days, settings_tl)
+                    share = average_allocation(tl, k, proj_days, settings_tl, totals)
                     if share:
                         avg_allocations.setdefault(k, []).append({'project_id': proj_id, 'project': name, 'percent': share})
             for rows in avg_allocations.values():
@@ -1950,7 +1958,9 @@ class AssigneeDistributionView(APIView):
             if not use_allocation:
                 r['allocation_note'] = None
             elif alloc_tl is not None:
-                share = None if unset else average_allocation(alloc_tl, r['email'], days or [ref_day], settings_tl)
+                # AI GENERATED CODE START
+                share = None if unset else average_allocation(alloc_tl, r['email'], days or [ref_day], settings_tl, totals)
+                # AI GENERATED CODE END
                 r['allocation_note'] = allocation_note(r['allocations'], unset_project or 'this project', share)
             else:
                 # AI GENERATED CODE START
