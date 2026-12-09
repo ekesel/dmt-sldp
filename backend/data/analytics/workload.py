@@ -298,13 +298,16 @@ def allocation_on(timeline, day):
     return _as_of(timeline, (day.year, day.month)) or {}
 
 
+# AI GENERATED CODE START
 def allocation_for(timeline, key, day, earlier_only=False):
     """
     key's share in `day`'s month: their latest published month on or before it, else (unless earlier_only)
     their first month after (joined later); None if never allocated to the project.
     Left the project = later sheets were published without them and they never come back: None.
-    A gap (missing from one month, back later) keeps the earlier share.
+    A gap (missing from one month's published sheet, back later) = None for that month; earlier_only keeps
+    the earlier share (membership).
     """
+    # AI GENERATED CODE END
     own = [(month, alloc) for month, alloc in ((m, mp.get(key)) for m, mp in timeline) if alloc]
     if not own:
         return None
@@ -313,6 +316,12 @@ def allocation_for(timeline, key, day, earlier_only=False):
     last = own[-1][0]
     if share and last < month and any(last < m <= month for m, _ in timeline):
         return None
+    # AI GENERATED CODE START
+    # Gap: the month's sheet (latest published <= it) is out without them = 0% there (counted at 100%), not the
+    # earlier share. earlier_only (membership) still keeps them as members.
+    if share and not earlier_only and not (_as_of(timeline, month) or {}).get(key):
+        return None
+    # AI GENERATED CODE END
     if share or earlier_only:
         return share
     return own[0][1]
@@ -361,7 +370,11 @@ def allocation_gaps(parts):
             if not sheet:
                 continue  # month not published: reported as an unpublished sheet instead
             for k in keys:
-                if not sheet.get(k):
+                # AI GENERATED CODE START
+                # Joined later (no share before this month, one after): the capacity uses their first month, no gap.
+                joined_later = not any(mp.get(k) for m, mp in tl if m < month) and any(mp.get(k) for m, mp in tl if m > month)
+                if not sheet.get(k) and not joined_later:
+                    # AI GENERATED CODE END
                     out.setdefault(k, []).append({'project_id': pid, 'project': name, 'month': f'{month[0]}-{month[1]:02d}'})
     return out
 
@@ -455,6 +468,24 @@ def member_capacity(keys, days, settings_tl, levels, alloc_tl=None):
     return out
 
 
+# AI GENERATED CODE START
+def capacity_parts(parts, settings_tl, today):
+    """
+    All Projects parts [(keys, days, alloc_tl)] as the capacity uses them: a project someone was never allocated
+    to (today) adds no capacity when another project has them allocated (its items still count).
+    Allocated nowhere = every project at 100%. Allocation off today = parts unchanged.
+    """
+    if not get_workload_settings(today, settings_tl)['use_allocation']:
+        return parts
+    allocated = [{k for k in keys if allocation_for(tl or [], k, today)} for keys, _, tl in parts]
+    anywhere = set().union(*allocated)
+    return [
+        ([k for k in keys if k in known or k not in anywhere], part_days, tl)
+        for (keys, part_days, tl), known in zip(parts, allocated)
+    ]
+
+
+# AI GENERATED CODE END
 def team_workload(counts, days, alloc_tl=None, settings_tl=None, resolver=None, parts=None):
     """
     Classify a team over sprints judged on `days` (empty = today).
@@ -472,15 +503,10 @@ def team_workload(counts, days, alloc_tl=None, settings_tl=None, resolver=None, 
         settings_tl = settings_timeline()
     if parts is None:
         parts = [(active, days, alloc_tl)]
-    elif get_workload_settings(today, settings_tl)['use_allocation']:
-        # All Projects: a project someone was never allocated to adds no capacity when another project has
-        # them allocated (its items still count). Allocated nowhere = every project at 100%.
-        allocated = [{k for k in keys if allocation_for(tl or [], k, today)} for keys, _, tl in parts]
-        anywhere = set().union(*allocated)
-        parts = [
-            ([k for k in keys if k in known or k not in anywhere], part_days, tl)
-            for (keys, part_days, tl), known in zip(parts, allocated)
-        ]
+    else:
+        # AI GENERATED CODE START
+        parts = capacity_parts(parts, settings_tl, today)
+        # AI GENERATED CODE END
     levels = level_timelines(counts, resolver)
     capacity = {}
     for keys, part_days, part_alloc in parts:
