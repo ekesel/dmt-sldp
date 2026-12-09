@@ -291,6 +291,18 @@ class EffectiveDatedCapacityTests(SimpleTestCase):
         self.assertAlmostEqual(caps['c'][0], 3.0)  # never allocated = 100%
 
     # AI GENERATED CODE START
+    def test_gap_month_counts_what_other_projects_leave_free(self):
+        from data.analytics.workload import average_allocation
+        # Ekaansh: OCS 88% in Aug, off OCS (VEDA 45%) in Sep-Oct, OCS 40% in Nov.
+        ocs = [((2026, 8), {'e': 0.88}), ((2026, 9), {'x': 1.0}), ((2026, 10), {'x': 1.0}), ((2026, 11), {'e': 0.4})]
+        totals = {'e': {(2026, 8): 0.98, (2026, 9): 0.45, (2026, 10): 0.45, (2026, 11): 0.85}}
+        days = [date(2026, 9, 29), date(2026, 10, 13), date(2026, 10, 27), date(2026, 11, 10), date(2026, 11, 24)]
+        self.assertEqual(average_allocation(ocs, 'e', days, [], totals), 49)  # (55 x 3 + 40 x 2) / 5
+        self.assertEqual(average_allocation(ocs, 'e', days, []), 76)  # no totals: gap counted at 100%
+        full = {'e': {(2026, 9): 1.0, (2026, 10): 1.0}}
+        self.assertEqual(average_allocation(ocs, 'e', days[:3], [], full), 10)  # nothing free: min_allocation
+        self.assertEqual(average_allocation(ocs, 'n', days, [], totals), 100)  # never on OCS: still 100%
+
     def test_joined_later_is_not_a_gap(self):
         from data.analytics.workload import allocation_gaps
         tl = [((2026, 9), {'x': 1.0}), ((2026, 10), {'v': 1.0, 'e': 0.5}), ((2026, 11), {'v': 1.0})]
