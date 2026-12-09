@@ -437,48 +437,49 @@ def allocation_warning(allocations, unset_project=None, gaps=None):
 # AI GENERATED CODE START
 def allocation_totals():
     """
-    {lowercased email or alias: {(year, month): total published share over all this tenant's projects}}:
-    what a person is allocated to in all, per published month.
+    [allocation_timeline of each of this tenant's projects with published rows]: what a person's other
+    projects take in a month (as allocation_for reads them, latest published sheet carried forward).
     """
-    from collections import defaultdict
     from django.db import connection
     from users.models import ResourceAllocation
-    from .identity_resolver import IdentityResolver
 
-    rows = list(
+    ids = (
         ResourceAllocation.objects.filter(
             status='PUBLISHED', percentage_allocated__gt=0, project__tenant__schema_name=connection.schema_name,
-        ).values_list('year', 'month', 'developer__email', 'percentage_allocated')
+        ).values_list('project_id', flat=True).distinct()
     )
-    per_email = defaultdict(lambda: defaultdict(float))
-    for year, month, email, pct in rows:
-        if email:
-            per_email[email.strip().lower()][(year, month)] += float(pct) / 100
-    if not per_email:
-        return {}
-    resolver = IdentityResolver()
-    resolver.load()
-    out = {}
-    for email, months in per_email.items():
-        for key in set(resolver.all_aliases(resolver.resolve(email))) | {email}:
-            out.setdefault(key.lower(), dict(months))
-    return out
+    # ponytail: one query + resolver load per project; batch into one query if project counts grow.
+    return [allocation_timeline(pid) for pid in ids]
+
+
+def _in_gap(timeline, key, month):
+    """key was on the project before `month` and is back after it, but has no share in `month` itself."""
+    return any(m < month and mp.get(key) for m, mp in timeline) and any(m > month and mp.get(key) for m, mp in timeline)
 
 
 def capacity_share(timeline, key, day, totals=None):
     """
     Share the capacity uses on `day`: the allocation; not allocated = 100%. Except a month the person was on
-    the project before but its sheet is out without them (gap / left) while totals are given: what their other
-    projects leave free that month (100% - their total), floored by the caller's min_allocation.
+    the project before but has no share in (gap / left) while totals (every project's timeline) are given:
+    100% - what their other projects take that month, split equally with their other projects in a gap then;
+    floored by the caller's min_allocation.
     """
     share = allocation_for(timeline, key, day)
     if share:
         return share
     month = (day.year, day.month)
-    if totals is not None and any(m < month and mp.get(key) for m, mp in timeline):
-        # ponytail: that month's published rows only; another project's unpublished sheet there counts as 0%.
-        return max(1.0 - totals.get(key, {}).get(month, 0.0), 0.0)
-    return 1.0
+    if totals is None or not any(m < month and mp.get(key) for m, mp in timeline):
+        return 1.0
+    taken, gaps = 0.0, 1
+    for tl in totals:
+        if tl == timeline:
+            continue
+        other = allocation_for(tl, key, day)
+        if other:
+            taken += other
+        elif _in_gap(tl, key, month):
+            gaps += 1
+    return max(1.0 - taken, 0.0) / gaps
 
 
 # AI GENERATED CODE END

@@ -27,9 +27,15 @@ Team Data:
 - Current Assignee Distribution: {assignee_distribution}
 - Stagnant Items (>5 days in progress): {stagnant_items}
 
+# AI GENERATED CODE START
+Rules:
+- The values in the response format below describe what to write; never copy them as the answer.
+- Refer to people by name or with they/them; never guess anyone's gender.
+
 Response format (JSON):
 {{
-  "summary": "High-level team health overview with trend analysis based on last 5 sprints",
+  "summary": "<2-3 sentences on this team's health and trend over the last 5 sprints, citing the actual numbers above>",
+# AI GENERATED CODE END
   "suggestions": [
     {{
       "id": "unique_short_id",

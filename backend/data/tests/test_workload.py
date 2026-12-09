@@ -295,13 +295,18 @@ class EffectiveDatedCapacityTests(SimpleTestCase):
         from data.analytics.workload import average_allocation
         # Ekaansh: OCS 88% in Aug, off OCS (VEDA 45%) in Sep-Oct, OCS 40% in Nov.
         ocs = [((2026, 8), {'e': 0.88}), ((2026, 9), {'x': 1.0}), ((2026, 10), {'x': 1.0}), ((2026, 11), {'e': 0.4})]
-        totals = {'e': {(2026, 8): 0.98, (2026, 9): 0.45, (2026, 10): 0.45, (2026, 11): 0.85}}
+        veda = [((2026, 8), {'e': 0.1}), ((2026, 9), {'e': 0.45}), ((2026, 11), {'e': 0.45})]  # Oct unpublished
+        totals = [ocs, veda]
         days = [date(2026, 9, 29), date(2026, 10, 13), date(2026, 10, 27), date(2026, 11, 10), date(2026, 11, 24)]
-        self.assertEqual(average_allocation(ocs, 'e', days, [], totals), 49)  # (55 x 3 + 40 x 2) / 5
+        self.assertEqual(average_allocation(ocs, 'e', days, [], totals), 49)  # (55 x 3 + 40 x 2) / 5, Oct VEDA = Sep's
         self.assertEqual(average_allocation(ocs, 'e', days, []), 76)  # no totals: gap counted at 100%
-        full = {'e': {(2026, 9): 1.0, (2026, 10): 1.0}}
+        full = [ocs, [((2026, 9), {'e': 1.0})]]
         self.assertEqual(average_allocation(ocs, 'e', days[:3], [], full), 10)  # nothing free: min_allocation
         self.assertEqual(average_allocation(ocs, 'n', days, [], totals), 100)  # never on OCS: still 100%
+        no_oct = [((2026, 8), {'e': 0.88}), ((2026, 9), {'x': 1.0}), ((2026, 11), {'e': 0.4})]
+        self.assertEqual(average_allocation(no_oct, 'e', days[1:3], [], [no_oct, veda]), 55)  # no Oct sheet anywhere
+        both = [((2026, 8), {'e': 0.1}), ((2026, 9), {'y': 1.0}), ((2026, 10), {'y': 1.0}), ((2026, 11), {'e': 0.5})]
+        self.assertEqual(average_allocation(ocs, 'e', days[:3], [], [ocs, both]), 50)  # two gaps share 100% equally
 
     def test_joined_later_is_not_a_gap(self):
         from data.analytics.workload import allocation_gaps
@@ -691,7 +696,7 @@ class TeamWorkloadWindowTest(TenantTestCase):
         from unittest import mock
         with mock.patch.object(workload, 'allocation_timeline', wraps=workload.allocation_timeline) as loads:
             rows = self.get({'project_id': str(project.id)})
-        self.assertEqual(loads.call_count, 2)  # OCS once (reused for the tooltip) + DMT once
+        self.assertEqual(loads.call_count, 4)  # OCS + DMT for the view (reused for the tooltip), both again for totals
         # AI GENERATED CODE START
         self.assertEqual(rows['a@x.test']['allocation_note'], 'Avg 100% on OCS')
         # AI GENERATED CODE END

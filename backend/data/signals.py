@@ -90,7 +90,14 @@ def trigger_ai_refresh(sender, payload, **kwargs):
         return
 
     from .ai.tasks import refresh_ai_insights
+    # AI GENERATED CODE START
+    # integration_id is the SourceConfiguration id; the task wants the project id.
+    from configuration.models import SourceConfiguration
+    project_id = SourceConfiguration.objects.filter(id=payload.integration_id).values_list('project_id', flat=True).first()
+    if project_id is None:
+        return
     refresh_ai_insights.delay(
-        payload.integration_id, 
+        project_id=project_id,
         schema_name=payload.schema_name
     )
+    # AI GENERATED CODE END
