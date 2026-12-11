@@ -125,3 +125,22 @@ class AssigneeDistributionViewTest(TenantTestCase):
         emails = [e['email'] for e in data]
         self.assertNotIn('old@example.com', emails)
         self.assertIn('dev@example.com', emails)
+
+    # AI GENERATED CODE START
+    def test_developer_page_workload_matches_dashboard_for_sprint(self):
+        from data.views import _inject_workload
+        sprint = self.sprints[1]
+        sprint.source_config_id = self.source1.id
+        sprint.save()
+        request = self.factory.get(
+            f'/api/dashboard/assignee-distribution/?project_id={self.project1.id}&sprint_ids={sprint.id}')
+        force_authenticate(request, user=self.user)
+        dash = AssigneeDistributionView.as_view()(request).data[0]
+
+        page = [{'sprint_name': sprint.name}]
+        _inject_workload(page, 'dev@example.com', str(self.project1.id))
+        workload = page[0]['workload']
+        self.assertEqual(workload['total'], dash['total'])
+        self.assertEqual(workload['status'], dash['workload_status'])
+        self.assertEqual((workload['ideal_min'], workload['ideal_max']), (dash['ideal_min'], dash['ideal_max']))
+    # AI GENERATED CODE END
