@@ -2,18 +2,24 @@
 import React, { useEffect, useState } from 'react';
 import { Card } from "@dmt/ui";
 import { TrendingUp, Search, Users, ArrowRight } from "lucide-react";
-import { developers, Developer } from "@dmt/api";
+import { developers, Developer, workloadWarnings, WorkloadWarning } from "@dmt/api";
+import { WorkloadWarningsBanner } from "../../../components/WorkloadWarningsBanner";
 import Link from 'next/link';
 
 export default function MetricsPage() {
     const [developerList, setDeveloperList] = useState<Developer[]>([]);
+    const [warnings, setWarnings] = useState<WorkloadWarning[]>([]);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
 
     useEffect(() => {
         const fetchDevelopers = async () => {
             try {
-                const data = await developers.list();
+                const [data, warningsRes] = await Promise.all([
+                    developers.list(),
+                    workloadWarnings.get(null).catch(() => ({ warnings: [] })),
+                ]);
+                setWarnings(warningsRes?.warnings || []);
                 // Deduplicate client-side by email (lowercase) to prevent React duplicate key errors
                 const seen = new Set<string>();
                 const deduped = data.filter((dev: Developer) => {
@@ -52,6 +58,9 @@ export default function MetricsPage() {
     return (
         <div className="min-h-full bg-background p-2.5 sm:p-6 lg:p-8 pb-16 sm:pb-20 selection:bg-primary/30 overflow-x-hidden w-full">
             <div className="max-w-7xl mx-auto space-y-5 sm:space-y-8 lg:space-y-10 w-full">
+                {warnings && warnings.length > 0 && (
+                    <WorkloadWarningsBanner warnings={warnings} className="mb-4" />
+                )}
                 <header className="flex flex-col sm:flex-row justify-between items-start sm:items-end border-b border-border pb-5 sm:pb-8 gap-3.5 sm:gap-6">
                     <div>
                         <div className="flex items-center gap-1.5 sm:gap-2 text-primary text-xs sm:text-sm font-bold tracking-wider uppercase mb-1 sm:mb-2">
