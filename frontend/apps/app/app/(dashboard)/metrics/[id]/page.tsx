@@ -20,11 +20,9 @@ import {
   Download,
 } from "lucide-react";
 import * as XLSX from "xlsx";
-import { developers, Developer, workloadWarnings, WorkloadWarning } from "@dmt/api";
-import { WorkloadWarningsBanner } from "../../../../components/WorkloadWarningsBanner";
+import { developers, Developer } from "@dmt/api";
 import { useRouter } from "next/navigation";
 import { TrendingChart } from "../../../../components/charts/TrendingChart";
-import { ActiveFolderSelector } from "../../../../components/ActiveFolderSelector";
 import { SprintSelector } from "../../../../components/SprintSelector";
 import { HelpSidebar } from "../../../../components/HelpSidebar";
 
@@ -50,7 +48,6 @@ export default function DeveloperDetailsPage({
   const [developer, setDeveloper] = useState<Developer | null>(null);
   const [metrics, setMetrics] = useState<any[]>([]);
   const [comparison, setComparison] = useState<any>(null);
-  const [warnings, setWarnings] = useState<WorkloadWarning[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("all");
   const [selectedSprintId, setSelectedSprintId] = useState<number | null>(null);
@@ -147,7 +144,7 @@ export default function DeveloperDetailsPage({
 
         // Fetch metrics (limit 10 for trends) & comparison
         const normalizedProjectId = selectedProjectId === "all" ? null : selectedProjectId;
-        const [metricsData, comparisonData, warningsRes] = await Promise.all([
+        const [metricsData, comparisonData] = await Promise.all([
           developers.getMetrics(
             developerEmail,
             normalizedProjectId,
@@ -158,12 +155,10 @@ export default function DeveloperDetailsPage({
             normalizedProjectId,
             selectedSprintId,
           ),
-          workloadWarnings.get(normalizedProjectId).catch(() => ({ warnings: [] })),
         ]);
 
         setMetrics(metricsData || []);
         setComparison(comparisonData);
-        setWarnings(warningsRes?.warnings || []);
       } catch (error) {
         console.error("Failed to fetch developer details", error);
       } finally {
@@ -197,9 +192,6 @@ export default function DeveloperDetailsPage({
   return (
     <div className="min-h-full bg-background p-2.5 sm:p-6 lg:p-8 pb-16 sm:pb-20 selection:bg-primary/30 overflow-x-hidden w-full">
       <div className="max-w-7xl mx-auto space-y-5 sm:space-y-10 lg:space-y-12 text-foreground w-full">
-        {warnings && warnings.length > 0 && (
-          <WorkloadWarningsBanner warnings={warnings} className="mb-4" />
-        )}
         <header className="space-y-4 sm:space-y-6">
           <button
             onClick={() => router.back()}
@@ -212,44 +204,50 @@ export default function DeveloperDetailsPage({
             Back to Team
           </button>
 
-          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-5 sm:gap-8 py-2 sm:py-4">
-            <div className="flex items-center gap-3 sm:gap-6 lg:gap-8 min-w-0 flex-1">
+          <div className="flex flex-col items-start justify-between gap-5 py-2 sm:gap-8 sm:py-4 xl:flex-row">
+            <div className="flex w-full min-w-0 flex-1 items-start gap-3 sm:gap-6 lg:gap-8">
               <div className="relative group shrink-0">
                 <div className="absolute -inset-1 bg-gradient-to-tr from-primary to-blue-600 rounded-2xl sm:rounded-3xl blur opacity-25 group-hover:opacity-50 transition duration-1000 group-hover:duration-200"></div>
-                <div className="relative w-12 h-12 xs:w-14 xs:h-14 sm:w-20 sm:h-20 md:w-24 md:h-24 rounded-2xl sm:rounded-3xl bg-card flex items-center justify-center text-primary font-black text-lg xs:text-xl sm:text-3xl md:text-4xl border border-border">
+                <div className="relative flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-card text-lg font-black text-primary sm:h-20 sm:w-20 sm:rounded-3xl sm:text-3xl md:h-24 md:w-24 md:text-4xl">
                   {(developer?.developer_name as string)?.charAt(0)}
                 </div>
               </div>
               <div className="min-w-0 flex-1">
-                <h1 className="text-lg xs:text-xl sm:text-3xl md:text-4xl lg:text-5xl font-black tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-foreground to-muted-foreground break-words line-clamp-2">
+                <h1 className="break-words text-lg font-black leading-tight tracking-tight text-foreground sm:text-3xl md:text-4xl">
                   {developer?.developer_name}
                 </h1>
-                <div className="flex items-center gap-2.5 mt-1 sm:mt-2">
-                  <span className="text-muted-foreground font-bold text-xs sm:text-base md:text-lg break-all">
+                <div className="mt-1 flex items-center gap-2 sm:mt-2">
+                  <span className="break-all text-xs font-bold text-muted-foreground sm:text-base md:text-lg">
                     {developer?.developer_email}
                   </span>
                 </div>
               </div>
             </div>
 
-            <div className="flex flex-col gap-2 w-full xl:w-auto shrink-0">
-              <label className="text-[10px] uppercase font-black tracking-[0.2em] text-muted-foreground ml-1">
+            <div className="flex w-full min-w-0 flex-col gap-2 xl:w-xl xl:shrink-0">
+              <label className="ml-1 text-xs font-black uppercase tracking-widest text-muted-foreground">
                 Current Context
               </label>
-              <div className="flex flex-col sm:flex-row xl:flex-row gap-2.5 sm:gap-3 w-full xl:w-auto flex-wrap">
-                <div className="relative w-full sm:w-auto flex-1 min-w-0 sm:min-w-[200px]" ref={dropdownRef}>
+              <div
+                className={
+                  selectedProjectId === "all"
+                    ? "grid w-full grid-cols-1 gap-3"
+                    : "grid w-full grid-cols-1 items-stretch gap-3 sm:grid-cols-2"
+                }
+              >
+                <div className="relative min-w-0" ref={dropdownRef}>
                   <button
                     onClick={() => setDropdownOpen((o) => !o)}
-                    className="flex items-center gap-2.5 sm:gap-3 bg-card border border-border hover:border-primary/40 p-2 pr-3 sm:pr-4 rounded-xl sm:rounded-2xl shadow-none transition-all duration-300 w-full sm:min-w-[200px] lg:min-w-[240px] cursor-pointer"
+                    className="flex h-full min-h-14 w-full cursor-pointer items-center gap-2 rounded-2xl border border-border bg-card p-2 pr-3 text-left shadow-none transition-all duration-300 hover:border-primary/40"
                   >
-                    <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary border border-primary/20 shrink-0">
-                      <Briefcase size={16} className="sm:w-5 sm:h-5" />
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary sm:h-10 sm:w-10">
+                      <Briefcase size={16} className="sm:h-5 sm:w-5" />
                     </div>
-                    <div className="flex flex-col flex-1 truncate text-left min-w-0">
-                      <span className="text-[10px] uppercase font-black tracking-widest text-muted-foreground leading-none mb-1">
+                    <div className="flex min-w-0 flex-1 flex-col text-left">
+                      <span className="mb-1 text-xs font-black uppercase leading-none tracking-widest text-muted-foreground">
                         Project
                       </span>
-                      <span className="font-bold text-xs sm:text-sm text-foreground flex items-center gap-1.5 overflow-hidden leading-none">
+                      <span className="flex flex-wrap items-center gap-1.5 break-words text-xs font-bold leading-snug text-foreground sm:text-sm">
                         {selectedProjectId === "all"
                           ? "All Projects Combined"
                           : (() => {
@@ -258,11 +256,11 @@ export default function DeveloperDetailsPage({
                               );
                               return proj ? (
                                 <>
-                                  <span className={`truncate ${proj.active === false ? "text-gray-400 dark:text-gray-500" : ""}`}>
+                                  <span className={`break-words ${proj.active === false ? "text-gray-400 dark:text-gray-500" : ""}`}>
                                     {proj.name}
                                   </span>
                                   {proj.active && (
-                                    <span className="px-1.5 py-0.5 rounded-md bg-[var(--color-green)]/10 text-[var(--color-green)] text-[10px] font-bold uppercase tracking-wider shrink-0">
+                                    <span className="shrink-0 rounded-md bg-[var(--color-green)]/10 px-1.5 py-0.5 text-xs font-bold uppercase tracking-wider text-[var(--color-green)]">
                                       Active
                                     </span>
                                   )}
@@ -275,12 +273,12 @@ export default function DeveloperDetailsPage({
                     </div>
                     <ChevronDown
                       size={16}
-                      className={`text-muted-foreground shrink-0 transition-transform duration-300 ${dropdownOpen ? "rotate-180" : ""}`}
+                      className={`shrink-0 text-muted-foreground transition-transform duration-300 ${dropdownOpen ? "rotate-180" : ""}`}
                     />
                   </button>
 
                   {dropdownOpen && (
-                    <div className="absolute left-0 sm:left-auto sm:right-0 mt-2 w-full sm:min-w-[240px] max-w-[calc(100vw-1.5rem)] z-50 bg-popover/95 backdrop-blur-xl border border-border rounded-xl sm:rounded-2xl shadow-xl overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
+                    <div className="absolute left-0 z-50 mt-2 w-full overflow-hidden rounded-xl border border-border bg-popover/95 shadow-xl backdrop-blur-xl animate-in fade-in slide-in-from-top-2 duration-200 sm:rounded-2xl">
                       <div className="p-1.5 space-y-0.5 max-h-64 overflow-y-auto">
                         {[
                           { id: "all", name: "All Projects Combined" },
@@ -339,25 +337,15 @@ export default function DeveloperDetailsPage({
                     </div>
                   )}
                 </div>
-                <div className="w-full sm:w-auto flex-1 min-w-0 sm:min-w-[180px]">
-                  <ActiveFolderSelector
-                    projectId={
-                      selectedProjectId === "all"
-                        ? null
-                        : parseInt(selectedProjectId)
-                    }
-                    onFolderChanged={() => {
-                      window.location.reload();
-                    }}
-                  />
-                </div>
                 {selectedProjectId !== "all" && (
-                  <div className="w-full sm:w-auto flex-1 min-w-0 sm:min-w-[180px]">
+                  <div className="h-full min-w-0">
                     <SprintSelector
                       projectId={parseInt(selectedProjectId)}
                       selectedSprintId={selectedSprintId}
                       onSelect={setSelectedSprintId}
-                      className="w-full sm:w-48"
+                      className="h-full min-h-14 w-full rounded-2xl sm:w-full sm:rounded-2xl"
+                      wrapperClassName="h-full w-full sm:w-full"
+                      popoverAlign="left"
                     />
                   </div>
                 )}
@@ -367,33 +355,33 @@ export default function DeveloperDetailsPage({
         </header>
 
         {/* KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4 lg:gap-6">
-          <Card className="p-3.5 sm:p-5 lg:p-6 bg-card border-border hover:border-primary/10 transition-all duration-500 group overflow-hidden relative rounded-xl sm:rounded-2xl">
-            <div className="absolute -right-4 -top-4 text-primary/5 group-hover:text-primary/5 transition-colors">
+        <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 lg:gap-6 xl:grid-cols-5">
+          <Card className="p-3.5 sm:p-5 lg:p-6 bg-card border-border hover:border-primary/10 transition-all duration-500 group relative flex h-full min-w-0 flex-col overflow-hidden rounded-xl sm:rounded-2xl">
+            <div className="pointer-events-none absolute -right-4 -top-4 z-0 text-primary/5 transition-colors group-hover:text-primary/5">
               <TrendingUp size={120} strokeWidth={3} />
             </div>
-            <div className="flex items-center justify-between mb-3 sm:mb-5 relative z-10">
-              <div className="flex items-center gap-2 sm:gap-2.5 text-primary">
+            <div className="relative z-10 mb-3 flex items-start justify-between gap-2 sm:mb-4">
+              <div className="flex min-w-0 items-start gap-2 text-primary">
                 <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shrink-0">
                   <TrendingUp size={16} className="sm:w-5 sm:h-5" />
                 </div>
-                <span className="text-xs font-black uppercase tracking-wider text-muted-foreground">
+                <span className="min-w-0 break-words text-xs font-black uppercase leading-tight tracking-wide text-muted-foreground">
                   Velocity
                 </span>
               </div>
               <button
                 onClick={(e) => { e.stopPropagation(); handleHelpClick('velocity'); }}
-                className="text-muted-foreground/50 hover:text-primary transition-colors focus:outline-none cursor-pointer p-1"
+                className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
                 title="Learn more about this metric"
               >
                 <HelpCircle size={15} />
               </button>
             </div>
-            <div className="relative">
-              <div className="text-3xl sm:text-4xl lg:text-5xl font-black break-words">
+            <div className="relative z-10">
+              <div className="break-words text-2xl font-black leading-none sm:text-3xl">
                 {latestMetrics.story_points_completed || 0}
               </div>
-              <p className="text-[10px] sm:text-xs text-muted-foreground mt-1.5 sm:mt-2 font-bold uppercase tracking-wider break-words">
+              <p className="mt-2 break-words text-xs font-semibold uppercase leading-snug tracking-wide text-muted-foreground">
                 {selectedProjectId === "all"
                   ? "Points across active sprints"
                   : `Points in ${comparison?.sprint_name || "latest sprint"}`}
@@ -401,33 +389,33 @@ export default function DeveloperDetailsPage({
             </div>
           </Card>
 
-          <Card className="p-3.5 sm:p-5 lg:p-6 bg-card border-border hover:border-blue-400/10 transition-all duration-500 group overflow-hidden relative rounded-xl sm:rounded-2xl">
-            <div className="absolute -right-4 -top-4 text-blue-400/5 group-hover:text-blue-400/5 transition-colors">
+          <Card className="p-3.5 sm:p-5 lg:p-6 bg-card border-border hover:border-blue-400/10 transition-all duration-500 group relative flex h-full min-w-0 flex-col overflow-hidden rounded-xl sm:rounded-2xl">
+            <div className="pointer-events-none absolute -right-4 -top-4 z-0 text-blue-400/5 transition-colors group-hover:text-blue-400/5">
               <Sparkles size={120} strokeWidth={3} />
             </div>
-            <div className="flex items-center justify-between mb-3 sm:mb-5 relative z-10">
-              <div className="flex items-center gap-2 sm:gap-2.5 text-blue-400">
+            <div className="relative z-10 mb-3 flex items-start justify-between gap-2 sm:mb-4">
+              <div className="flex min-w-0 items-start gap-2 text-blue-400">
                 <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-blue-400/10 flex items-center justify-center border border-blue-400/20 shrink-0">
                   <Sparkles size={16} className="sm:w-5 sm:h-5" />
                 </div>
-                <span className="text-xs font-black uppercase tracking-wider text-muted-foreground">
+                <span className="min-w-0 break-words text-xs font-black uppercase leading-tight tracking-wide text-muted-foreground">
                   AI Usage
                 </span>
               </div>
               <button
                 onClick={(e) => { e.stopPropagation(); handleHelpClick('ai_usage'); }}
-                className="text-muted-foreground/50 hover:text-primary transition-colors focus:outline-none cursor-pointer p-1"
+                className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
                 title="Learn more about this metric"
               >
                 <HelpCircle size={15} />
               </button>
             </div>
-            <div className="relative">
-              <div className="text-3xl sm:text-4xl lg:text-5xl font-black break-words">
+            <div className="relative z-10">
+              <div className="break-words text-2xl font-black leading-none sm:text-3xl">
                 {latestMetrics.ai_usage_percent?.toFixed(0) || 0}
                 <span className="text-lg sm:text-xl text-blue-500/50 -ml-1">%</span>
               </div>
-              <p className="text-[10px] sm:text-xs text-muted-foreground mt-1.5 sm:mt-2 font-bold uppercase tracking-wider break-words">
+              <p className="mt-2 break-words text-xs font-semibold uppercase leading-snug tracking-wide text-muted-foreground">
                 {selectedProjectId === "all"
                   ? "Average across active sprints"
                   : `Average in ${comparison?.sprint_name || "latest sprint"}`}
@@ -435,64 +423,64 @@ export default function DeveloperDetailsPage({
             </div>
           </Card>
 
-          <Card className="p-3.5 sm:p-5 lg:p-6 bg-card border-border hover:border-warning/10 transition-all duration-500 group overflow-hidden relative rounded-xl sm:rounded-2xl">
-            <div className="absolute -right-4 -top-4 text-warning/5 group-hover:text-warning/5 transition-colors">
+          <Card className="p-3.5 sm:p-5 lg:p-6 bg-card border-border hover:border-warning/10 transition-all duration-500 group relative flex h-full min-w-0 flex-col overflow-hidden rounded-xl sm:rounded-2xl">
+            <div className="pointer-events-none absolute -right-4 -top-4 z-0 text-warning/5 transition-colors group-hover:text-warning/5">
               <ShieldCheck size={120} strokeWidth={3} />
             </div>
-            <div className="flex items-center justify-between mb-3 sm:mb-5 relative z-10">
-              <div className="flex items-center gap-2 sm:gap-2.5 text-warning">
+            <div className="relative z-10 mb-3 flex items-start justify-between gap-2 sm:mb-4">
+              <div className="flex min-w-0 items-start gap-2 text-warning">
                 <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-warning/10 flex items-center justify-center border border-warning/20 shrink-0">
                   <CheckCircle2 size={16} className="sm:w-5 sm:h-5" />
                 </div>
-                <span className="text-xs font-black uppercase tracking-wider text-muted-foreground">
+                <span className="min-w-0 break-words text-xs font-black uppercase leading-tight tracking-wide text-muted-foreground">
                   Compliance
                 </span>
               </div>
               <button
                 onClick={(e) => { e.stopPropagation(); handleHelpClick('compliance'); }}
-                className="text-muted-foreground/50 hover:text-primary transition-colors focus:outline-none cursor-pointer p-1"
+                className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
                 title="Learn more about this metric"
               >
                 <HelpCircle size={15} />
               </button>
             </div>
-            <div className="relative">
-              <div className="text-3xl sm:text-4xl lg:text-5xl font-black break-words">
+            <div className="relative z-10">
+              <div className="break-words text-2xl font-black leading-none sm:text-3xl">
                 {latestMetrics.dmt_compliance_rate?.toFixed(0) || 0}
                 <span className="text-lg sm:text-xl text-warning/50 -ml-1">%</span>
               </div>
-              <p className="text-[10px] sm:text-xs text-muted-foreground mt-1.5 sm:mt-2 font-bold uppercase tracking-wider break-words">
+              <p className="mt-2 break-words text-xs font-semibold uppercase leading-snug tracking-wide text-muted-foreground">
                 Standard adherence score
               </p>
             </div>
           </Card>
 
-          <Card className="p-3.5 sm:p-5 lg:p-6 bg-card border-border hover:border-destructive/10 transition-all duration-500 group overflow-hidden relative rounded-xl sm:rounded-2xl">
-            <div className="absolute -right-4 -top-4 text-destructive/5 group-hover:text-destructive/5 transition-colors">
+          <Card className="p-3.5 sm:p-5 lg:p-6 bg-card border-border hover:border-destructive/10 transition-all duration-500 group relative flex h-full min-w-0 flex-col overflow-hidden rounded-xl sm:rounded-2xl">
+            <div className="pointer-events-none absolute -right-4 -top-4 z-0 text-destructive/5 transition-colors group-hover:text-destructive/5">
               <AlertCircle size={120} strokeWidth={3} />
             </div>
-            <div className="flex items-center justify-between mb-3 sm:mb-5 relative z-10">
-              <div className="flex items-center gap-2 sm:gap-2.5 text-destructive">
+            <div className="relative z-10 mb-3 flex items-start justify-between gap-2 sm:mb-4">
+              <div className="flex min-w-0 items-start gap-2 text-destructive">
                 <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-destructive/10 flex items-center justify-center border border-destructive/20 shrink-0">
                   <AlertCircle size={16} className="sm:w-5 sm:h-5" />
                 </div>
-                <span className="text-xs font-black uppercase tracking-wider text-muted-foreground">
+                <span className="min-w-0 break-words text-xs font-black uppercase leading-tight tracking-wide text-muted-foreground">
                   Bugs
                 </span>
               </div>
               <button
                 onClick={(e) => { e.stopPropagation(); handleHelpClick('quality_gap'); }}
-                className="text-muted-foreground/50 hover:text-primary transition-colors focus:outline-none cursor-pointer p-1"
+                className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
                 title="Learn more about this metric"
               >
                 <HelpCircle size={15} />
               </button>
             </div>
-            <div className="relative">
-              <div className="text-3xl sm:text-4xl lg:text-5xl font-black break-words">
+            <div className="relative z-10">
+              <div className="break-words text-2xl font-black leading-none sm:text-3xl">
                 {latestMetrics.defects_attributed || 0}
               </div>
-              <p className="text-[10px] sm:text-xs text-muted-foreground mt-1.5 sm:mt-2 font-bold uppercase tracking-wider break-words">
+              <p className="mt-2 break-words text-xs font-semibold uppercase leading-snug tracking-wide text-muted-foreground">
                 {selectedProjectId === "all"
                   ? "Bugs across active sprints"
                   : `Bugs in ${comparison?.sprint_name || "current sprint"}`}
@@ -500,50 +488,48 @@ export default function DeveloperDetailsPage({
             </div>
           </Card>
 
-          <Card className="p-3.5 sm:p-5 lg:p-6 bg-card border-border hover:border-emerald-500/10 transition-all duration-500 group overflow-hidden relative rounded-xl sm:rounded-2xl">
-            <div className="absolute -right-4 -top-4 text-emerald-500/5 group-hover:text-emerald-500/5 transition-colors">
+          <Card className="p-3.5 sm:p-5 lg:p-6 bg-card border-border hover:border-emerald-500/10 transition-all duration-500 group relative flex h-full min-w-0 flex-col overflow-hidden rounded-xl sm:rounded-2xl">
+            <div className="pointer-events-none absolute -right-4 -top-4 z-0 text-emerald-500/5 transition-colors group-hover:text-emerald-500/5">
               <Briefcase size={120} strokeWidth={3} />
             </div>
-            <div className="flex items-center justify-between mb-3 sm:mb-5 relative z-10">
-              <div className="flex items-center gap-2 sm:gap-2.5 text-emerald-500">
+            <div className="relative z-10 mb-3 flex items-start justify-between gap-2 sm:mb-4">
+              <div className="flex min-w-0 items-start gap-2 text-emerald-500">
                 <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center border border-emerald-500/20 shrink-0">
                   <Briefcase size={16} className="sm:w-5 sm:h-5" />
                 </div>
-                <span className="text-xs font-black uppercase tracking-wider text-muted-foreground">
+                <span className="min-w-0 break-words text-xs font-black uppercase leading-tight tracking-wide text-muted-foreground">
                   Workload
                 </span>
               </div>
               <button
                 onClick={(e) => { e.stopPropagation(); handleHelpClick('workload'); }}
-                className="text-muted-foreground/50 hover:text-primary transition-colors focus:outline-none cursor-pointer p-1"
+                className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
                 title="Learn more about this metric"
               >
                 <HelpCircle size={15} />
               </button>
             </div>
-            <div className="relative">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="text-3xl sm:text-4xl lg:text-5xl font-black break-words">
+            <div className="relative z-10">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="break-words text-2xl font-black leading-none sm:text-3xl">
                   {latestMetrics.workload?.completed ?? latestMetrics.items_completed ?? 0}
                 </div>
                 {latestMetrics.workload?.status && (
-                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border uppercase tracking-wider shrink-0 ${getWorkloadStatusBadge(latestMetrics.workload.status)?.className || ""}`}>
+                  <span className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-bold uppercase tracking-wide ${getWorkloadStatusBadge(latestMetrics.workload.status)?.className || ""}`}>
                     {latestMetrics.workload.status}
                   </span>
                 )}
               </div>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[10px] sm:text-xs text-muted-foreground mt-1.5 sm:mt-2 font-bold uppercase tracking-wider gap-1">
-                <span className="truncate">
-                  {selectedProjectId === "all"
-                    ? "Items across active sprints"
-                    : `Completed in ${comparison?.sprint_name || "current sprint"}`}
-                </span>
-                {latestMetrics.workload?.ideal_min !== undefined && latestMetrics.workload?.ideal_max !== undefined && (
-                  <span className="text-[10px] text-foreground font-semibold normal-case shrink-0">
-                    Ideal: {latestMetrics.workload.ideal_min}–{latestMetrics.workload.ideal_max}
-                  </span>
-                )}
-              </div>
+              <p className="mt-2 break-words text-xs font-semibold uppercase leading-snug tracking-wide text-muted-foreground">
+                {selectedProjectId === "all"
+                  ? "Items across active sprints"
+                  : `Completed in ${comparison?.sprint_name || "current sprint"}`}
+              </p>
+              {latestMetrics.workload?.ideal_min !== undefined && latestMetrics.workload?.ideal_max !== undefined && (
+                <p className="mt-1 break-words text-xs font-semibold leading-snug text-foreground">
+                  Ideal: {latestMetrics.workload.ideal_min}–{latestMetrics.workload.ideal_max}
+                </p>
+              )}
             </div>
           </Card>
         </div>
