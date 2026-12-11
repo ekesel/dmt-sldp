@@ -81,3 +81,24 @@ class EmptySprintRollupTest(TenantTestCase):
         MetricService.populate_sprint_metrics(sprint.id)
 
         self.assertFalse(SprintMetrics.objects.filter(sprint_name='Other Team Sprint', project=project).exists())
+
+    # AI GENERATED CODE START
+    def test_clickup_folder_scope_does_not_drop_bugs(self):
+        """OCS bugs sit in a QA list outside the scoped folder; they must still count for the sprint."""
+        from configuration.models import Project, SourceConfiguration
+        from data.analytics.metrics import MetricService
+        from data.models import Sprint, SprintMetrics, WorkItem
+
+        project = Project.objects.create(tenant=self.tenant, name='OCS', key='OCS')
+        src = SourceConfiguration.objects.create(project=project, source_type='clickup', name='C', base_url='https://c.test',
+                                                 config_json={'active_folder_id': 'f1'})
+        sprint = Sprint.objects.create(external_id='s43', source_config_id=src.id, name='Sprint 43',
+                                       start_date=at(1), end_date=at(14), status='active')
+        WorkItem.objects.create(source_config_id=src.id, external_id='b1', title='b1', item_type='bug', status='open',
+                                status_category='todo', sprint=sprint, created_at=at(2), updated_at=at(3),
+                                raw_source_data={'folder': {'id': 'qa'}, 'list': {'id': 'reported-bugs'}})
+
+        MetricService.populate_sprint_metrics(sprint.id)
+
+        self.assertEqual(SprintMetrics.objects.get(sprint_name='Sprint 43', project=project).defects_found_post_release, 1)
+    # AI GENERATED CODE END

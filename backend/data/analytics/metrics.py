@@ -101,7 +101,10 @@ class MetricService:
             completed_items = completed_items.filter(source_config_id__in=source_conf_ids)
 
         # Apply active folder filtering if configured
-        active_sources_with_folders = active_sources.exclude(config_json__active_folder_id__isnull=True)
+        # AI GENERATED CODE START
+        # ClickUp scope (folder) no longer filters metrics: bugs live in other folders (e.g. QA lists).
+        active_sources_with_folders = active_sources.exclude(config_json__active_folder_id__isnull=True).exclude(source_type='clickup')
+        # AI GENERATED CODE END
         if active_sources_with_folders.exists():
             filters = Q()
             for source in active_sources_with_folders:
@@ -242,7 +245,10 @@ class MetricService:
                 for source in sources:
                     config = source.config_json or {}
                     folder_id = config.get('active_folder_id')
-                    if not folder_id: continue
+                    # AI GENERATED CODE START
+                    # ClickUp scope (folder) no longer filters metrics: bugs live in other folders (e.g. QA lists).
+                    if not folder_id or source.source_type == 'clickup': continue
+                    # AI GENERATED CODE END
                     has_folder_filters = True
                     
                     if source.source_type == 'clickup':
@@ -268,7 +274,9 @@ class MetricService:
                 if has_folder_filters:
                     sources_with_folders = sources.filter(
                         config_json__active_folder_id__isnull=False
-                    ).exclude(config_json__active_folder_id='').values_list('id', flat=True)
+                    # AI GENERATED CODE START
+                    ).exclude(config_json__active_folder_id='').exclude(source_type='clickup').values_list('id', flat=True)
+                    # AI GENERATED CODE END
                     work_items = work_items.filter(
                         ~Q(source_config_id__in=sources_with_folders) | filters
                     )
@@ -284,8 +292,11 @@ class MetricService:
                 # like a sprint with items but no points (else it vanished). ClickUp syncs sprint lists
                 # from every folder, so a folder-filtered ClickUp source can't tell its own empty sprint.
                 # Finished status is 'completed' for ADO/ClickUp, 'closed' for Jira.
+                # AI GENERATED CODE START
+                clickup_scoped = [s.id for s in sources if s.source_type == 'clickup' and (s.config_json or {}).get('active_folder_id')]
                 own_sprint = (sprint.status in ('active', 'completed', 'closed') and sources.filter(id=sprint.source_config_id)
-                              .exclude(source_type='clickup', id__in=sources_with_folders if has_folder_filters else []).exists())
+                              .exclude(id__in=clickup_scoped).exists())
+                # AI GENERATED CODE END
                 if not own_sprint and not all_items_qs.exists():
                     continue # Skip projects with no items of any type in this sprint
 
@@ -720,7 +731,10 @@ class MetricService:
                 for source in sources:
                     config = source.config_json or {}
                     folder_id = config.get('active_folder_id')
-                    if not folder_id: continue
+                    # AI GENERATED CODE START
+                    # ClickUp scope (folder) no longer filters metrics: bugs live in other folders (e.g. QA lists).
+                    if not folder_id or source.source_type == 'clickup': continue
+                    # AI GENERATED CODE END
                     has_folder_filters = True
                     
                     if source.source_type == 'clickup':
@@ -743,7 +757,9 @@ class MetricService:
                 if has_folder_filters:
                     sources_with_folders = sources.filter(
                         config_json__active_folder_id__isnull=False
-                    ).exclude(config_json__active_folder_id='').values_list('id', flat=True)
+                    # AI GENERATED CODE START
+                    ).exclude(config_json__active_folder_id='').exclude(source_type='clickup').values_list('id', flat=True)
+                    # AI GENERATED CODE END
                     base_work_items = base_work_items.filter(
                         ~Q(source_config_id__in=sources_with_folders) | filters
                     )
