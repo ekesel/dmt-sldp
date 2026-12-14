@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from typing import Dict, Any, List, Optional, Callable
 import logging
+import re
 from django.db.models import Q
 
 logger = logging.getLogger(__name__)
@@ -11,6 +12,15 @@ _ROLE_KEYWORDS = frozenset([
     'frontend', 'front end', 'front-end', 'fe', 'ui', 'ux', 'web', 'mobile',
     'ios', 'android', 'react', 'flutter', 'qa', 'quality assurance', 'quality assurance engineer'
 ])
+
+
+# AI GENERATED CODE START
+def _names_role(title: str, keywords) -> bool:
+    """True if the title names one of the keywords as a whole word: "Frontend UI" and "API work" match,
+    but "feedback", "Embeddings", "websearch" and "Feature" do not (a substring test matches 'fe'/'be'/'web')."""
+    title = (title or '').lower()
+    return any(re.search(r'(?<![a-z0-9])' + re.escape(kw) + r'(?![a-z0-9])', title) for kw in keywords)
+# AI GENERATED CODE END
 
 
 class BaseConnector(ABC):
@@ -179,6 +189,9 @@ class BaseConnector(ABC):
             deleted_at__isnull=True,
         ).prefetch_related('subtasks')
 
+        # AI GENERATED CODE START
+        overrides = {}  # root pk -> fields compliance reads instead of the stored ones
+        # AI GENERATED CODE END
         for item in root_items:
             children = [c for c in item.subtasks.all() if not c.deleted_at]
 
@@ -210,56 +223,26 @@ class BaseConnector(ABC):
                     item.save(update_fields=['assignee_contributions', 'dmt_fields_source'])
                 continue
 
-            # ── Detect Pattern C: role-named children that themselves have children ──
-            role_nodes = [c for c in children if self._is_role_node(c)]
-            role_nodes_with_leaves = [
-                c for c in role_nodes
-                if c.subtasks.filter(deleted_at__isnull=True).exists()
-            ]
+            # AI GENERATED CODE START
+            # Compliance follows the QA rule set (Step 3): role nodes are sub-tasks whose title names a role as a
+            # whole word, a sub-task AC Quality of any value counts, and sub-task PR links replace the story's own.
+            _, doc_leaves = self._rollup_leaves(item, children, whole_word=True)
+            dmt_updates = self._collect_from_leaves(doc_leaves, from_raw=True)[1] if doc_leaves else {}
+            compliance_pr_links = dmt_updates.pop('pr_links', None) or self._own_pr_links(item)
+            overrides[item.pk] = {'pr_links': compliance_pr_links}
 
-            if role_nodes_with_leaves:
-                # Pattern C: collect contributions from leaf sub-sub-tasks
-                leaf_items = []
-                for role_node in role_nodes_with_leaves:
-                    role = self._extract_role(role_node)
-                    leaves = list(role_node.subtasks.filter(deleted_at__isnull=True))
-                    for leaf in leaves:
-                        leaf._role_hint = role  # transient annotation
-                    leaf_items.extend(leaves)
-                    # Also include the role node itself for DMT field bubbling
-                    # (PR links, ac_quality etc. are often set on the role node, not its leaves)
-                    # _sp_override=0 prevents double-counting SP already on the leaves
-                    role_node._role_hint = role
-                    role_node._sp_override = 0
-                    leaf_items.append(role_node)
-                # Also include role nodes that have NO children (act as their own leaf)
-                for role_node in role_nodes:
-                    if role_node not in role_nodes_with_leaves:
-                        role_node._role_hint = self._extract_role(role_node)
-                        leaf_items.append(role_node)
+            # Attribution and the stored PR links stay as before (substring role match, story + sub-task PR links
+            # merged): contributions, PR matching and analytics read them, not compliance.
+            source, leaf_items = self._rollup_leaves(item, children, whole_word=False)
+            contributions = None
+            if leaf_items:
+                contributions, stored_updates = self._collect_from_leaves(leaf_items, use_sp_override=True)
+                if 'pr_links' in stored_updates:
+                    dmt_updates['pr_links'] = stored_updates['pr_links']  # merged with the story's in _apply_to_item
+            self._apply_to_item(item, contributions, dmt_updates, source, overrides[item.pk])
 
-                contributions, dmt_updates = self._collect_from_leaves(leaf_items, use_sp_override=True)
-                self._apply_to_item(item, contributions, dmt_updates, 'sub_subtask')
-
-            else:
-                # ── Pattern B: direct sub-tasks carry assignees / SPs ──────────
-                children_with_assignees = [c for c in children if c.assignee_email]
-                if not children_with_assignees:
-                    continue
-                
-                parent_sp = item.story_points or 0
-                total_assigned_subtasks = len(children_with_assignees)
-
-                for c in children_with_assignees:
-                    c._role_hint = 'developer'
-                    c._sp_override = round(parent_sp / total_assigned_subtasks, 2)
-
-                contributions, dmt_updates = self._collect_from_leaves(
-                    children_with_assignees, use_sp_override=True
-                )
-                self._apply_to_item(item, contributions, dmt_updates, 'subtask')
-
-        self._recompute_root_compliance(source_id)
+        self._recompute_root_compliance(source_id, overrides)
+            # AI GENERATED CODE END
 
     def _notify_compliance(self, source_id: int):
         """Compliance alerts go out once per sync from final state (covers .update() paths; no per-save signal).
@@ -314,7 +297,9 @@ class BaseConnector(ABC):
             return False
         return item.subtasks.filter(deleted_at__isnull=True).exists()
 
-    def _recompute_root_compliance(self, source_id: int):
+    # AI GENERATED CODE START
+    def _recompute_root_compliance(self, source_id: int, overrides: Optional[dict] = None):
+    # AI GENERATED CODE END
         """
         Re-run compliance on every root item from its stored fields.
 
@@ -333,7 +318,11 @@ class BaseConnector(ABC):
             deleted_at__isnull=True,
         ).exclude(item_type__in=['epic', 'feature', 'portfolio', *self._compliance_exempt_types])
 
+        # AI GENERATED CODE START
+        overrides = overrides or {}
         for item in roots.iterator():
+            own = overrides.get(item.pk) or {'pr_links': self._own_pr_links(item)}
+        # AI GENERATED CODE END
             is_compliant, failures = ComplianceEngine.check_compliance({
                 'parent': None,  # an epic parent must not make a story exempt
                 'item_type': item.item_type,
@@ -341,7 +330,9 @@ class BaseConnector(ABC):
                 'status_category': item.status_category,
                 'ac_quality': item.ac_quality,
                 'unit_testing_status': item.unit_testing_status,
-                'pr_links': item.pr_links,
+                # AI GENERATED CODE START
+                'pr_links': own['pr_links'],
+                # AI GENERATED CODE END
                 'reviewer_dmt_signoff': item.reviewer_dmt_signoff,
                 'ai_flags': self._ai_flags(item.pk),
             })
@@ -376,8 +367,13 @@ class BaseConnector(ABC):
             return raw, raw
         return raw or None, None
 
-    def _is_role_node(self, item) -> bool:
-        """True if this item's title contains a role keyword."""
+    # AI GENERATED CODE START
+    def _is_role_node(self, item, whole_word: bool = False) -> bool:
+        """True if this item's title contains a role keyword. whole_word (the compliance rollup) only counts a
+        keyword standing as its own word; the substring test (attribution) also matches 'fe' in "feedback"."""
+        if whole_word:
+            return _names_role(item.title, _ROLE_KEYWORDS)
+    # AI GENERATED CODE END
         title = (item.title or '').lower()
         return any(kw in title for kw in _ROLE_KEYWORDS)
 
@@ -393,22 +389,102 @@ class BaseConnector(ABC):
                 return 'frontend'
         return 'developer'
 
+    # AI GENERATED CODE START
+    # Source payload readers for the compliance rollup; connectors override them.
+    def _raw_ac_quality_text(self, item):
+        """The item's AC Quality as written in the source payload (raw_source_data), or None."""
+        return None
+
+    def _raw_pr_links(self, item) -> Optional[list]:
+        """The item's own PR links parsed from raw_source_data; None when the payload is not there."""
+        return None
+
+    def _own_pr_links(self, item) -> list:
+        """The item's own PR links (the stored ones can also hold links merged up from its sub-tasks)."""
+        links = self._raw_pr_links(item)
+        return list(item.pr_links or []) if links is None else links
+
+    def _ac_quality_for_rollup(self, item):
+        """The stored AC Quality, or 'incomplete' when the source has some other value (e.g. "Needs Review"):
+        that is set, so it is the sub-task AC the story takes (Step 3), and fails like Incomplete (Step 5)."""
+        if item.ac_quality:
+            return item.ac_quality
+        text = self._raw_ac_quality_text(item)
+        if text is not None and str(text).strip().lower() not in ('', 'none', 'null'):
+            return 'incomplete'
+        return None
+
+    def _rollup_leaves(self, item, children: list, whole_word: bool):
+        """
+        The sub-tasks a story's fields roll up from, with the attribution source label:
+        Pattern C ('sub_subtask') when role-named sub-tasks have sub-tasks of their own (their leaves plus
+        the role nodes), else Pattern B ('subtask'): the assigned direct sub-tasks. (None, []) if none.
+        Sets the transient _role_hint/_sp_override that _collect_from_leaves reads.
+        """
+        for c in children:  # a previous call may have annotated the same sub-task objects
+            c.__dict__.pop('_role_hint', None)
+            c.__dict__.pop('_sp_override', None)
+
+        role_nodes = [c for c in children if self._is_role_node(c, whole_word)]
+        role_nodes_with_leaves = [
+            c for c in role_nodes
+            if c.subtasks.filter(deleted_at__isnull=True).exists()
+        ]
+        if role_nodes_with_leaves:
+            leaf_items = []
+            for role_node in role_nodes_with_leaves:
+                role = self._extract_role(role_node)
+                leaves = list(role_node.subtasks.filter(deleted_at__isnull=True))
+                for leaf in leaves:
+                    leaf._role_hint = role  # transient annotation
+                leaf_items.extend(leaves)
+                # Also include the role node itself for DMT field bubbling
+                # (PR links, ac_quality etc. are often set on the role node, not its leaves)
+                # _sp_override=0 prevents double-counting SP already on the leaves
+                role_node._role_hint = role
+                role_node._sp_override = 0
+                leaf_items.append(role_node)
+            # Also include role nodes that have NO children (act as their own leaf)
+            for role_node in role_nodes:
+                if role_node not in role_nodes_with_leaves:
+                    role_node._role_hint = self._extract_role(role_node)
+                    leaf_items.append(role_node)
+            return 'sub_subtask', leaf_items
+
+        children_with_assignees = [c for c in children if c.assignee_email]
+        if not children_with_assignees:
+            return None, []
+        parent_sp = item.story_points or 0
+        for c in children_with_assignees:
+            c._role_hint = 'developer'
+            c._sp_override = round(parent_sp / len(children_with_assignees), 2)
+        return 'subtask', children_with_assignees
+    # AI GENERATED CODE END
+
+    # AI GENERATED CODE START
     def _collect_from_leaves(
         self,
         leaf_items: list,
         use_sp_override: bool = False,
+        from_raw: bool = False,
     ):
         """
         Aggregate assignee contributions and DMT fields from a list of leaf items.
-        Returns (contributions_list, dmt_updates_dict).
+        Returns (contributions_list, dmt_updates_dict). from_raw (the compliance rollup) reads each leaf's
+        PR links and AC Quality from its source payload (_own_pr_links / _ac_quality_for_rollup).
         """
+    # AI GENERATED CODE END
         contributions: Dict[str, dict] = {}
         pr_links: list = []
         ac_quality = None
         reviewer_dmt_signoff = False
         unit_testing_statuses: list = []
 
-        for leaf in leaf_items:
+        # AI GENERATED CODE START
+        # Fixed order (earliest-created sub-task first): "the AC Quality of a sub-task that has one" takes the
+        # first one found, and unordered querysets made that flip between syncs when sub-tasks disagree.
+        for leaf in sorted(leaf_items, key=lambda l: getattr(l, 'pk', None) or 0):
+        # AI GENERATED CODE END
             email = leaf.assignee_email
             if email:
                 if use_sp_override:
@@ -430,10 +506,14 @@ class BaseConnector(ABC):
                         'role': role,
                     }
 
-            if leaf.pr_links:
-                pr_links.extend(leaf.pr_links)
-            if leaf.ac_quality and not ac_quality:
-                ac_quality = leaf.ac_quality
+            # AI GENERATED CODE START
+            leaf_pr_links = self._own_pr_links(leaf) if from_raw else leaf.pr_links
+            if leaf_pr_links:
+                pr_links.extend(leaf_pr_links)
+            leaf_ac_quality = self._ac_quality_for_rollup(leaf) if from_raw else leaf.ac_quality
+            if leaf_ac_quality and not ac_quality:
+                ac_quality = leaf_ac_quality
+            # AI GENERATED CODE END
             if leaf.reviewer_dmt_signoff:
                 reviewer_dmt_signoff = True
             if leaf.unit_testing_status:
@@ -461,11 +541,15 @@ class BaseConnector(ABC):
 
         return list(contributions.values()), dmt_updates
 
-    def _apply_to_item(self, item, contributions: list, dmt_updates: dict, source: str):
+    # AI GENERATED CODE START
+    def _apply_to_item(self, item, contributions: Optional[list], dmt_updates: dict, source: str,
+                       compliance_overrides: Optional[dict] = None):
         """
         Write contributions and bubbled DMT fields onto a root WorkItem and
-        re-run compliance if anything changed.
+        re-run compliance if anything changed. contributions=None leaves the attribution untouched;
+        compliance_overrides are fields compliance reads instead of the stored ones (e.g. pr_links).
         """
+        # AI GENERATED CODE END
         from etl.transformers import ComplianceEngine
 
         if not contributions and not dmt_updates:
@@ -473,10 +557,13 @@ class BaseConnector(ABC):
 
         changed_fields = []
 
-        # Always overwrite contributions to clear stale data from previous syncs
-        item.assignee_contributions = contributions
-        item.dmt_fields_source = source if contributions else ''
-        changed_fields += ['assignee_contributions', 'dmt_fields_source']
+        # AI GENERATED CODE START
+        if contributions is not None:
+            # Always overwrite contributions to clear stale data from previous syncs
+            item.assignee_contributions = contributions
+            item.dmt_fields_source = source if contributions else ''
+            changed_fields += ['assignee_contributions', 'dmt_fields_source']
+        # AI GENERATED CODE END
 
         if contributions:
             # Infer/update primary assignee if none from source or previously inferred
@@ -514,6 +601,9 @@ class BaseConnector(ABC):
                 'pr_links': item.pr_links,
                 'reviewer_dmt_signoff': item.reviewer_dmt_signoff,
                 'ai_flags': self._ai_flags(item.pk),
+                # AI GENERATED CODE START
+                **(compliance_overrides or {}),
+                # AI GENERATED CODE END
             }
             prev_compliant = item.dmt_compliant
             is_compliant, failures = ComplianceEngine.check_compliance(item_data)

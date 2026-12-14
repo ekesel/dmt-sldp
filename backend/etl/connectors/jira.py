@@ -327,6 +327,40 @@ class JiraConnector(BaseConnector):
                     logger.info(f"Inferred assignee {pr.author_email} for Jira Issue {item.external_id} from PR {pr.external_id}")
                     break
 
+    # AI GENERATED CODE START
+    @staticmethod
+    def _jira_cf_val(fields: Dict[str, Any], field_id):
+        """A custom field's value: an option's value/name, the first of a list, or the raw value."""
+        if not field_id:
+            return None
+        val = fields.get(field_id)
+        if val is None:
+            return None
+        if isinstance(val, dict):
+            return val.get('value') or val.get('name')
+        if isinstance(val, list) and val:
+            first = val[0]
+            return (first.get('value') or first.get('name')) if isinstance(first, dict) else first
+        return val
+
+    def _pr_links_from_fields(self, fields: Dict[str, Any]) -> list:
+        """PR URLs in an issue's PR Link field (config field_mapping pr_link_id)."""
+        pr_link_val = self._jira_cf_val(fields, self.config.get('field_mapping', {}).get('pr_link_id'))
+        if pr_link_val and isinstance(pr_link_val, str):
+            found_urls = re.findall(r'(https?://[^\s<",>]+)', pr_link_val)
+            return list(dict.fromkeys(u.rstrip('.,;)') for u in found_urls))
+        return []
+
+    def _raw_ac_quality_text(self, item):
+        raw = item.raw_source_data or {}
+        return self._jira_cf_val(raw.get('fields') or {}, self.config.get('field_mapping', {}).get('ac_quality_id'))
+
+    def _raw_pr_links(self, item):
+        raw = item.raw_source_data or {}
+        fields = raw.get('fields')
+        return self._pr_links_from_fields(fields) if isinstance(fields, dict) else None
+    # AI GENERATED CODE END
+
     def _sync_issue(self, issue: Dict[str, Any], source_id: int, sprint_map: Dict[str, Sprint] = None): # Modified: Added sprint_map parameter
         """
         Map and save a single Jira issue to the WorkItem model.
@@ -423,25 +457,12 @@ class JiraConnector(BaseConnector):
         config_mapping = self.config.get('field_mapping', {})
 
         def get_jira_cf_val(field_id):
-            if not field_id:
-                return None
-            val = fields.get(field_id)
-            if val is None:
-                return None
-            if isinstance(val, dict):
-                return val.get('value') or val.get('name')
-            if isinstance(val, list) and val:
-                first = val[0]
-                return (first.get('value') or first.get('name')) if isinstance(first, dict) else first
-            return val
+            # AI GENERATED CODE START
+            return self._jira_cf_val(fields, field_id)
 
         # PR Link
-        pr_link_val = get_jira_cf_val(config_mapping.get('pr_link_id'))
-        jira_pr_links = []
-        if pr_link_val and isinstance(pr_link_val, str):
-            import re as _re
-            found_urls = _re.findall(r'(https?://[^\s<",>]+)', pr_link_val)
-            jira_pr_links = list(dict.fromkeys(u.rstrip('.,;)') for u in found_urls))
+        jira_pr_links = self._pr_links_from_fields(fields)
+            # AI GENERATED CODE END
 
         # AC Quality
         ac_quality_val = get_jira_cf_val(config_mapping.get('ac_quality_id'))
