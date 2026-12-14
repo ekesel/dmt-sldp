@@ -720,7 +720,31 @@ def _workload_credits(work_items, row_fields, resolver, tenant=None):
                 yield email, f"{user['first_name']} {user['last_name']}".strip(), user['id'], True, row
 
 
-def _inject_workload(data_list, resolved_id, project_id=None):
+# AI GENERATED CODE START
+def _dashboard_workload_row(project_id, sprint_ids, me, resolver):
+    """The developer's row of the dashboard Team Workload card for these sprints, or None if not on it."""
+    from types import SimpleNamespace
+    from tenants.models import Tenant
+
+    if not sprint_ids:
+        return None
+    request = SimpleNamespace(
+        query_params={'project_id': str(project_id), 'sprint_ids': ','.join(map(str, sprint_ids))},
+        user=SimpleNamespace(tenant=Tenant.objects.filter(schema_name=connection.schema_name).first()),
+    )
+    rows = AssigneeDistributionView().get(request).data
+    row = next((r for r in rows if resolver.resolve(r['email'].strip().lower()).lower() == me), None)
+    if not row:
+        return None
+    keys = ('total', 'in_progress', 'completed', 'todo', 'percentile', 'effective_load', 'capacity', 'ideal_min', 'ideal_max')
+    return {**{k: row.get(k) for k in keys}, 'status': row['workload_status']}
+# AI GENERATED CODE END
+
+
+# AI GENERATED CODE START
+def _inject_workload(data_list, resolved_id, project_id=None, shown_sprint=None):
+    """shown_sprint: the one row that gets the dashboard Team Workload numbers (None = every row)."""
+# AI GENERATED CODE END
     from .analytics.identity_resolver import IdentityResolver
     from .models import WorkItem, Sprint
     from configuration.models import SourceConfiguration
@@ -780,6 +804,15 @@ def _inject_workload(data_list, resolved_id, project_id=None):
                 sprints = sprints.filter(source_config_id__in=project_source_ids)
             first = sprints.order_by(F('start_date').asc(nulls_last=True)).values_list('start_date', 'end_date').first()
             days = [sprint_day(*first) if first else timezone.localdate()]
+            # AI GENERATED CODE START
+            # Project + sprint: same numbers as the dashboard Team Workload card for that sprint
+            # (carried-over items, co-assignees, allocation rules). Not on it (not allocated) -> old count below.
+            if project_source_ids is not None and shown_sprint in (None, sprint_name):
+                row = _dashboard_workload_row(project_id, list(sprints.values_list('id', flat=True)), me, resolver)
+                if row:
+                    item['workload'] = row
+                    continue
+            # AI GENERATED CODE END
         if project_source_ids is not None:
             sprint_items = sprint_items.filter(source_config_id__in=project_source_ids)
         sprint_items = workload_items(sprint_items, workload_settings)
@@ -916,7 +949,11 @@ class DeveloperMetricsView(APIView):
                 data = serializer.data
                 
                 # Inject workload stats
-                _inject_workload(data, resolved_id, project_id)
+                # AI GENERATED CODE START
+                # The page shows the selected sprint's row (else the first): only it needs the full team calculation.
+                shown = sprint_obj.name if sprint_obj else (data[0].get('sprint_name') if data else None)
+                _inject_workload(data, resolved_id, project_id, shown_sprint=shown)
+                # AI GENERATED CODE END
 
                 # Inject is_selected field into the serialized output and format integers
                 for item in data:
