@@ -855,6 +855,7 @@ def _inject_workload(data_list, resolved_id, project_id=None, shown_sprint=None)
         }
 
 
+# AI GENERATED CODE START
 def _project_sprint(sprint_id, project_id):
     """
     (sprint, error) for the picked sprint. No sprint picked: (None, None). A sprint id that is not a number,
@@ -867,6 +868,7 @@ def _project_sprint(sprint_id, project_id):
     if sprint and SourceConfiguration.objects.filter(id=sprint.source_config_id, project_id=project_id).exists():
         return sprint, None
     return None, Response({"error": "Sprint does not belong to this project"}, status=400)
+# AI GENERATED CODE END
 
 
 class DeveloperMetricsView(APIView):
@@ -899,6 +901,7 @@ class DeveloperMetricsView(APIView):
             # --- Specific project ---
             metrics = list(metrics_qs.filter(project_id=project_id)[:limit])
             
+            # AI GENERATED CODE START
             sprint_obj, error = _project_sprint(sprint_id, project_id)
             if error:
                 return error
@@ -948,6 +951,7 @@ class DeveloperMetricsView(APIView):
                     return d
 
                 metrics.sort(key=_get_sort_date, reverse=True)
+            # AI GENERATED CODE END
 
             if metrics and hasattr(metrics[0], '__dict__'):
                 serializer = DeveloperMetricsSerializer(metrics, many=True)
@@ -1081,6 +1085,7 @@ class DeveloperComparisonView(APIView):
 
         else:
             # --- Specific Project ---
+            # AI GENERATED CODE START
             sprint_obj, error = _project_sprint(request.query_params.get('sprint_id'), project_id)
             if error:
                 return error
@@ -1111,6 +1116,7 @@ class DeveloperComparisonView(APIView):
             dev_agg = DeveloperMetrics.objects.filter(
                 developer_email__iexact=resolved_id,
                 sprint_name=sprint_name,
+                # AI GENERATED CODE END
                 project_id=project_id
             ).aggregate(
                 story_points_completed=Sum('story_points_completed'),
@@ -1125,7 +1131,9 @@ class DeveloperComparisonView(APIView):
             inactive_user_emails = get_inactive_user_emails_expanded(tenant=getattr(request.user, 'tenant', None))
 
             team_agg = DeveloperMetrics.objects.filter(
+                # AI GENERATED CODE START
                 sprint_name=sprint_name,
+                # AI GENERATED CODE END
                 project_id=project_id
             ).exclude(developer_email__in=inactive_user_emails).values('developer_email').annotate(
                 total_points=Sum('story_points_completed')
@@ -1136,10 +1144,12 @@ class DeveloperComparisonView(APIView):
                 "velocity": {"you": round(dev_points, 2), "team_avg": team_avg_points},
                 "compliance": {
                     "you": round(dev_compliance, 2),
+                    # AI GENERATED CODE START
                     # A picked sprint with no rollup row yet shows 0, as before.
                     "team_avg": round(last_sprint.compliance_rate_percent or 0, 2) if last_sprint else 0,
                 },
                 "sprint_name": sprint_name,
+                # AI GENERATED CODE END
             }
             _inject_workload([res_data], resolved_id, project_id)
             return Response(res_data)

@@ -1,3 +1,4 @@
+# AI GENERATED CODE START
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -109,3 +110,4 @@ class DeveloperVelocityViewsTest(TenantTestCase):
         resp = self.comparison(self.alice, sprint_id=self.sprints['S3'].id)
         self.assertEqual(resp.data['sprint_name'], 'S3')
         self.assertEqual(resp.data['velocity'], {'you': 0, 'team_avg': 0})
+# AI GENERATED CODE END
