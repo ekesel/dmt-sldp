@@ -132,6 +132,8 @@ export default function DeveloperDetailsPage({
   }, []);
 
   useEffect(() => {
+    let isCurrent = true;
+
     const fetchData = async () => {
       setLoading(true);
       try {
@@ -140,6 +142,7 @@ export default function DeveloperDetailsPage({
         const currentDev = devList.find(
           (d) => d.id === decodeURIComponent(developerEmail),
         );
+        if (!isCurrent) return;
         setDeveloper(currentDev || null);
 
         // Fetch metrics (limit 10 for trends) & comparison
@@ -157,16 +160,25 @@ export default function DeveloperDetailsPage({
           ),
         ]);
 
+        if (!isCurrent) return;
         setMetrics(metricsData || []);
         setComparison(comparisonData);
       } catch (error) {
-        console.error("Failed to fetch developer details", error);
+        if (isCurrent) {
+          console.error("Failed to fetch developer details", error);
+        }
       } finally {
-        setLoading(false);
+        if (isCurrent) {
+          setLoading(false);
+        }
       }
     };
 
     fetchData();
+
+    return () => {
+      isCurrent = false;
+    };
   }, [developerEmail, selectedProjectId, selectedSprintId]);
 
   if (loading && !developer) {
@@ -188,6 +200,11 @@ export default function DeveloperDetailsPage({
 
   const latestMetrics =
     metrics.find((m: any) => m.is_selected) || metrics[0] || {};
+  // The combined current snapshot is useful for the KPI cards, but it is not a
+  // sprint trend point. Keep the five most recent sprint rows for the charts.
+  const trendMetrics = metrics
+    .filter((metric: any) => metric.sprint_name !== "All Projects (Current)")
+    .slice(0, 5);
 
   return (
     <div className="min-h-full bg-background p-2.5 sm:p-6 lg:p-8 pb-16 sm:pb-20 selection:bg-primary/30 overflow-x-hidden w-full">
@@ -512,7 +529,7 @@ export default function DeveloperDetailsPage({
             <div className="relative z-10">
               <div className="flex flex-wrap items-center gap-2">
                 <div className="break-words text-2xl font-black leading-none sm:text-3xl">
-                  {latestMetrics.workload?.completed ?? latestMetrics.items_completed ?? 0}
+                  {latestMetrics.workload?.total ?? 0}
                 </div>
                 {latestMetrics.workload?.status && (
                   <span className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-bold uppercase tracking-wide ${getWorkloadStatusBadge(latestMetrics.workload.status)?.className || ""}`}>
@@ -523,7 +540,7 @@ export default function DeveloperDetailsPage({
               <p className="mt-2 break-words text-xs font-semibold uppercase leading-snug tracking-wide text-muted-foreground">
                 {selectedProjectId === "all"
                   ? "Items across active sprints"
-                  : `Completed in ${comparison?.sprint_name || "current sprint"}`}
+                  : `Assigned in ${comparison?.sprint_name || "current sprint"}`}
               </p>
               {latestMetrics.workload?.ideal_min !== undefined && latestMetrics.workload?.ideal_max !== undefined && (
                 <p className="mt-1 break-words text-xs font-semibold leading-snug text-foreground">
@@ -542,7 +559,7 @@ export default function DeveloperDetailsPage({
                 <Activity className="text-primary shrink-0 w-5 h-5 sm:w-6 sm:h-6" />
                 <span>Performance Trends</span>
                 <span className="px-2.5 sm:px-3 py-0.5 sm:py-1 bg-accent text-accent-foreground text-[10px] font-black uppercase rounded-full border border-border shrink-0">
-                  Last {metrics.length} Sprints
+                  Last {trendMetrics.length} Sprints
                 </span>
               </h2>
             </div>
@@ -559,7 +576,7 @@ export default function DeveloperDetailsPage({
                   <TrendingUp size={16} className="text-primary shrink-0" />
                 </div>
                 <TrendingChart
-                  data={metrics}
+                  data={trendMetrics}
                   dataKey="story_points_completed"
                   color="#0ea5e9"
                   type="area"
@@ -578,7 +595,7 @@ export default function DeveloperDetailsPage({
                   <ShieldCheck size={16} className="text-warning shrink-0" />
                 </div>
                 <TrendingChart
-                  data={metrics}
+                  data={trendMetrics}
                   dataKey="dmt_compliance_rate"
                   color="#facc15"
                   type="line"
