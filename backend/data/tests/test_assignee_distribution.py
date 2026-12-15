@@ -144,3 +144,22 @@ class AssigneeDistributionViewTest(TenantTestCase):
         self.assertEqual(workload['status'], dash['workload_status'])
         self.assertEqual((workload['ideal_min'], workload['ideal_max']), (dash['ideal_min'], dash['ideal_max']))
     # AI GENERATED CODE END
+
+    # AI GENERATED CODE START
+    def test_developer_page_all_projects_matches_dashboard_running_sprints(self):
+        from data.views import _inject_workload
+        running = self.sprints[5]
+        running.source_config_id = self.source1.id
+        running.save()
+        request = self.factory.get(f'/api/dashboard/assignee-distribution/?sprint_ids={running.id}')
+        force_authenticate(request, user=self.user)
+        dash = AssigneeDistributionView.as_view()(request).data[0]
+        self.assertEqual(dash['total'], 1)  # only the running sprint, not the last-5 window
+
+        page = [{'sprint_name': 'All Projects (Current)'}]
+        _inject_workload(page, 'dev@example.com')
+        workload = page[0]['workload']
+        self.assertEqual(workload['total'], dash['total'])
+        self.assertEqual(workload['status'], dash['workload_status'])
+        self.assertEqual((workload['ideal_min'], workload['ideal_max']), (dash['ideal_min'], dash['ideal_max']))
+    # AI GENERATED CODE END

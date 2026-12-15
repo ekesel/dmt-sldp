@@ -307,6 +307,8 @@ class EffectiveDatedCapacityTests(SimpleTestCase):
         self.assertEqual(average_allocation(no_oct, 'e', days[1:3], [], [no_oct, veda]), 55)  # no Oct sheet anywhere
         both = [((2026, 8), {'e': 0.1}), ((2026, 9), {'y': 1.0}), ((2026, 10), {'y': 1.0}), ((2026, 11), {'e': 0.5})]
         self.assertEqual(average_allocation(ocs, 'e', days[:3], [], [ocs, both]), 50)  # two gaps share 100% equally
+        twin = [((2026, 8), {'e': 0.88}), ((2026, 9), {'x': 1.0}), ((2026, 10), {'x': 1.0}), ((2026, 11), {'e': 0.4})]
+        self.assertEqual(average_allocation(ocs, 'e', days[:3], [], [ocs, twin]), 50)  # identical other project still counted
 
     def test_joined_later_is_not_a_gap(self):
         from data.analytics.workload import allocation_gaps

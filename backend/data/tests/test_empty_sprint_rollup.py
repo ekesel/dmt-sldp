@@ -102,3 +102,42 @@ class EmptySprintRollupTest(TenantTestCase):
 
         self.assertEqual(SprintMetrics.objects.get(sprint_name='Sprint 43', project=project).defects_found_post_release, 1)
     # AI GENERATED CODE END
+
+
+# AI GENERATED CODE START
+class CoAssignedBugsTest(TenantTestCase):
+    """A ClickUp bug counts for every assignee on it, not only the first one stored as assignee_email."""
+
+    def setUp(self):
+        from data.models import WorkItem
+        from data.signals import work_item_telemetry_signal
+
+        post_save.disconnect(work_item_telemetry_signal, sender=WorkItem)
+        super().setUp()
+
+    def test_shared_bug_counts_for_second_assignee(self):
+        from configuration.models import Project, SourceConfiguration
+        from data.analytics.metrics import MetricService
+        from data.models import DeveloperMetrics, Sprint, WorkItem
+
+        project = Project.objects.create(tenant=self.tenant, name='OCS', key='OCS')
+        src = SourceConfiguration.objects.create(project=project, source_type='clickup', name='C', base_url='https://c.test')
+        sprint = Sprint.objects.create(external_id='s41', source_config_id=src.id, name='Sprint 41',
+                                       start_date=at(1), end_date=at(14), status='completed')
+
+        def bug(ext, assignees):
+            WorkItem.objects.create(
+                external_id=ext, source_config_id=src.id, sprint=sprint, title=ext, item_type='bug',
+                status='done', status_category='done', assignee_email=assignees[0], resolved_at=at(5),
+                raw_source_data={'assignees': [{'email': e} for e in assignees]}, created_at=at(2), updated_at=at(5),
+            )
+
+        bug('b1', ['anushka@x.test', 'niharika@x.test', 'qa@x.test'])
+        bug('b2', ['niharika@x.test'])
+        MetricService.populate_developer_metrics(sprint.id)
+
+        defects = dict(DeveloperMetrics.objects.filter(sprint_name='Sprint 41').values_list('developer_email', 'defects_attributed'))
+        self.assertEqual(defects['niharika@x.test'], 2)
+        self.assertEqual(defects['anushka@x.test'], 1)
+        self.assertNotIn('qa@x.test', defects)  # only a co-assignee here: no all-zero row
+# AI GENERATED CODE END

@@ -728,10 +728,15 @@ def _dashboard_workload_row(project_id, sprint_ids, me, resolver):
 
     if not sprint_ids:
         return None
+    # AI GENERATED CODE START
+    params = {'sprint_ids': ','.join(map(str, sprint_ids))}
+    if project_id:
+        params['project_id'] = str(project_id)  # None = All Projects card
     request = SimpleNamespace(
-        query_params={'project_id': str(project_id), 'sprint_ids': ','.join(map(str, sprint_ids))},
+        query_params=params,
         user=SimpleNamespace(tenant=Tenant.objects.filter(schema_name=connection.schema_name).first()),
     )
+    # AI GENERATED CODE END
     rows = AssigneeDistributionView().get(request).data
     row = next((r for r in rows if resolver.resolve(r['email'].strip().lower()).lower() == me), None)
     if not row:
@@ -789,6 +794,14 @@ def _inject_workload(data_list, resolved_id, project_id=None, shown_sprint=None)
                     'total': 0, 'in_progress': 0, 'completed': 0, 'todo': 0, 'status': 'Underutilised'
                 }
                 continue
+            # AI GENERATED CODE START
+            # Same numbers as the dashboard All Projects Team Workload card for each project's running sprint.
+            if shown_sprint in (None, sprint_name):
+                row = _dashboard_workload_row(None, latest_ids, me, resolver)
+                if row:
+                    item['workload'] = row
+                    continue
+            # AI GENERATED CODE END
             sprint_items = WorkItem.objects.filter(sprint_id__in=latest_ids)
             days = [timezone.localdate()]
         else:
@@ -1810,6 +1823,10 @@ class AssigneeDistributionView(APIView):
             
                 projects = Project.objects.all()
                 relevant_sprint_ids = []
+                # AI GENERATED CODE START
+                # Explicit sprint pick (e.g. each project's running sprint for the developer page) overrides the window.
+                picked_ids = [i for i in (request.query_params.get('sprint_ids') or '').split(',') if i.isdigit()]
+                # AI GENERATED CODE END
                 # Old sprints of projects that stopped running sprints don't belong in "last N sprints".
                 # ponytail: assumes 2-week sprints for the cut-off; store sprint length if teams differ a lot.
                 cutoff = now - timezone.timedelta(days=window * 14)
@@ -1820,7 +1837,11 @@ class AssigneeDistributionView(APIView):
                     if not proj_source_ids:
                         continue
                     sprint_qs = Sprint.objects.filter(source_config_id__in=proj_source_ids).order_by(F('end_date').desc(nulls_last=True), F('start_date').desc(nulls_last=True))
-                    if date_filtered:
+                    # AI GENERATED CODE START
+                    if picked_ids:
+                        sprint_qs = sprint_qs.filter(id__in=picked_ids)
+                    elif date_filtered:
+                    # AI GENERATED CODE END
                         sprint_qs = sprint_qs.filter(end_date__lt=now)
                         if start_date:
                             sprint_qs = sprint_qs.filter(end_date__gte=start_date)
