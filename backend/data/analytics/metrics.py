@@ -22,12 +22,10 @@ NOT_FIXED_BUG_STATUSES = (
     | Q(status__iexact='closed')  # only bugs moved to Done count as resolved
 )
 
-# Resolved bugs: done, or ADO 'Dev Approved' (the PM counts it as fixed, but ADO puts it in its
-# in-progress category on CORA / Website Revamp), minus bugs closed without a fix.
-RESOLVED_BUGS = (
-    Q(item_type__iexact='bug') & (Q(status_category='done') | Q(status__iexact='dev approved'))
-    & ~NOT_FIXED_BUG_STATUSES
-)
+# AI GENERATED CODE START
+# Resolved bugs: done only ('Dev Approved' not counted), minus bugs closed without a fix.
+RESOLVED_BUGS = Q(item_type__iexact='bug') & Q(status_category='done') & ~NOT_FIXED_BUG_STATUSES
+# AI GENERATED CODE END
 
 
 def resolved_in_sprint(sprint):
