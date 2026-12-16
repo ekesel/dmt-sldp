@@ -703,7 +703,7 @@ export default function DeveloperDetailsPage({
               )}
             </h2>
             <Card className="p-3.5 sm:p-6 lg:p-8 bg-gradient-to-br from-card to-card/50 border-border space-y-5 sm:space-y-8 rounded-xl sm:rounded-3xl shadow-none relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-32 h-32 bg-primary/10 blur-[60px]" />
+              <div className="pointer-events-none absolute top-0 right-0 w-32 h-32 bg-primary/10 blur-[60px]" />
 
               <div className="space-y-2.5 sm:space-y-4">
                 <div className="flex justify-between text-xs font-black uppercase tracking-wider mb-1 text-muted-foreground flex-wrap gap-1">
