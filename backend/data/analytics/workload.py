@@ -470,9 +470,10 @@ def capacity_share(timeline, key, day, totals=None):
     month = (day.year, day.month)
     if totals is None or not any(m < month and mp.get(key) for m, mp in timeline):
         return 1.0
-    taken, gaps = 0.0, 1
+    taken, gaps, own = 0.0, 1, False
     for tl in totals:
-        if tl == timeline:
+        if not own and tl == timeline:
+            own = True  # skip only the project itself: another project may have an identical timeline
             continue
         other = allocation_for(tl, key, day)
         if other:
@@ -718,7 +719,10 @@ def workload_warnings(project_id=None, sprint_ids=None):
             more = f' and {len(people) - 5} more' if len(people) > 5 else ''
             warnings.append({'code': 'allocation_not_set', 'message': (
                 f'No allocation in the viewed sprints for {len(people)} employee(s): {shown}{more}. '
-                'Their nearest allocated month is used, else 100%. Please update it from Resource Allocation.')})
+                # AI GENERATED CODE START
+                'Those months count the share their other projects leave free (100% if never allocated to that '
+                'project). Please update it from Resource Allocation.')})
+                # AI GENERATED CODE END
     if not project_id and settings['use_allocation']:
         # All Projects: items on a project the person was never allocated to add no capacity (see team_workload).
         project_of = dict(SourceConfiguration.objects.values_list('id', 'project_id'))

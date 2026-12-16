@@ -336,6 +336,123 @@ class ClickupConnector(BaseConnector):
             return 'in_progress'
         return 'todo'
 
+    # AI GENERATED CODE START
+    @staticmethod
+    def _current_sprint(sprint_lists: Dict[str, Any], task: Dict[str, Any]):
+        """
+        The sprint a task is currently in (QA rule set, Step 1): the latest dated sprint list it sits in,
+        home list or secondary. ClickUp returns Tasks-in-Multiple-Lists under 'locations', e.g. a task
+        carried from Sprint 29 into Sprint 33 (counts only in Sprint 33) or a task in the undated
+        "Sprint Backlog" list that was also added to Sprint 33 (counts in Sprint 33). With no dated
+        sprint list it stays in its home sprint list, else the latest secondary one.
+        """
+        primary = sprint_lists.get((task.get('list') or {}).get('id'))
+        secondary = task.get('locations') or task.get('lists') or []
+        members = [sprint_lists[l.get('id')] for l in secondary if l.get('id') in sprint_lists]
+        dated = [s for s in [primary] + members if s and s.start_date and s.end_date]
+        if dated:
+            return max(dated, key=lambda s: (s.end_date, s.start_date))
+        if primary:
+            return primary
+        if members:
+            return max(members, key=lambda s: s.end_date or s.start_date or timezone.now().replace(year=1970))
+        return None
+
+    @staticmethod
+    def _cf_value(custom_fields: list, field_identifier):
+        """A custom field's value by field ID or name; drop-down and label values resolved to their names."""
+        if not field_identifier: return None
+        for cf in custom_fields:
+            if cf['id'] == field_identifier or cf['name'] == field_identifier:
+                # Value extraction depends on type
+                val = cf.get('value')
+                
+                # Handle labels (value is list of label IDs) -> Resolve to label text
+                if cf.get('type') == 'labels' and val is not None:
+                    options = cf.get('type_config', {}).get('options', [])
+                    if isinstance(val, list) and val:
+                        names = []
+                        for label_id in val:
+                            for opt in options:
+                                if opt.get('id') == label_id:
+                                    names.append(opt.get('label') or opt.get('name') or label_id)
+                                    break
+                        return names[0] if len(names) == 1 else (names if names else val)
+                    return val
+
+                # Handle drop_down (value is index) -> Resolve to Name
+                if cf.get('type') == 'drop_down' and val is not None:
+                    options = cf.get('type_config', {}).get('options', [])
+                    try:
+                        # 1. val can be an index (int) mapping to the element's orderindex
+                        if isinstance(val, int):
+                            for opt in options:
+                                # Some ClickUp fields set 'orderindex'
+                                if opt.get('orderindex') == val:
+                                    return opt.get('name')
+                            # Fallback to strict array indexing if orderindex isn't present
+                            return options[val].get('name') if val < len(options) else str(val)
+                        
+                        # 2. val can be a string representation of an index ("0", "1")
+                        if isinstance(val, str) and val.isdigit():
+                            idx = int(val)
+                            for opt in options:
+                                if opt.get('orderindex') == idx:
+                                    return opt.get('name')
+                            # Fallback if orderindex is missing but it is an index string
+                            if idx < len(options):
+                                return options[idx].get('name')
+                                
+                        # 3. Sometimes ClickUp returns the option ID (UUID string) as value
+                        if isinstance(val, str) and not val.isdigit():
+                            for opt in options:
+                                if opt.get('id') == val:
+                                    return opt.get('name')
+                    except (IndexError, KeyError, ValueError):
+                        pass
+                return val
+        return None
+
+    @staticmethod
+    def _pr_link_value(custom_fields: list, config_mapping: dict):
+        """The PR Link field's value, None for empty or NA."""
+        pr_link = ClickupConnector._cf_value(custom_fields, config_mapping.get('pr_link_id'))
+        # Filter out NA values
+        if isinstance(pr_link, str) and pr_link.lower() in ['na', 'n/a', 'none']:
+            pr_link = None
+        return pr_link
+
+    def _field_mapping(self, source_id: int) -> dict:
+        """The source's DMT custom-field mapping; unmapped keys fall back to the standard DMT field names
+        (get_cf_value matches id or name). Without this, a source with no field_mapping read none of the
+        DMT fields -> 0% compliance."""
+        from configuration.models import SourceConfiguration
+        try:
+            sc = SourceConfiguration.objects.get(id=source_id)
+            config_mapping = sc.config_json.get('field_mapping', {}) if sc.config_json else {}
+        except SourceConfiguration.DoesNotExist:
+            config_mapping = {}
+        return {**DEFAULT_FIELD_NAMES, **{k: v for k, v in config_mapping.items() if v}}
+
+    def _cached_field_mapping(self, source_id: int) -> dict:
+        cache = self.__dict__.setdefault('_field_mapping_cache', {})
+        if source_id not in cache:
+            cache[source_id] = self._field_mapping(source_id)
+        return cache[source_id]
+
+    def _raw_ac_quality_text(self, item):
+        raw = item.raw_source_data or {}
+        mapping = self._cached_field_mapping(item.source_config_id)
+        return self._cf_value(raw.get('custom_fields') or [], mapping.get('ac_quality_id'))
+
+    def _raw_pr_links(self, item):
+        raw = item.raw_source_data or {}
+        if 'custom_fields' not in raw:
+            return None
+        pr_link = self._pr_link_value(raw['custom_fields'] or [], self._cached_field_mapping(item.source_config_id))
+        return [pr_link] if pr_link else []
+    # AI GENERATED CODE END
+
     def _sync_task(self, task: Dict[str, Any], source_id: int, sprint_obj=None):
         """
         Map and save a single ClickUp task to the WorkItem model.
@@ -343,23 +460,15 @@ class ClickupConnector(BaseConnector):
         from users.resolver import UserResolver
         from etl.transformers import ComplianceEngine
 
-        # Resolve sprint from the task's primary list or secondary lists (for Tasks in Multiple Lists - TIML)
-        # to prevent overwriting sprint to None when syncing non-sprint lists.
-        resolved_sprint = None
+        # AI GENERATED CODE START
+        # Sprint the task is currently in (see _current_sprint); it also counts in every sprint list it
+        # sits in (`sprints`).
         sprint_lists = getattr(self, 'sprint_lists', {})
-        primary_list_id = task.get('list', {}).get('id')
-        if primary_list_id in sprint_lists:
-            resolved_sprint = sprint_lists[primary_list_id]
+        resolved_sprint = self._current_sprint(sprint_lists, task)
+        member_sprints = [sprint_lists[l.get('id')] for l in (task.get('locations') or task.get('lists') or [])
+                          if l.get('id') in sprint_lists]
+        # AI GENERATED CODE END
 
-        # ClickUp returns TIML lists under 'locations' (there is no 'lists' key), e.g. a CR whose
-        # home list is "Reported Bugs" but is also added to "Sprint 40", or a task carried over
-        # from Sprint 29 into Sprint 33. The item counts in every sprint list it sits in (`sprints`);
-        # `sprint` stays the primary list, else the latest of them.
-        secondary = task.get('locations') or task.get('lists') or []
-        member_sprints = [sprint_lists[l.get('id')] for l in secondary if l.get('id') in sprint_lists]
-        if not resolved_sprint and member_sprints:
-            resolved_sprint = max(member_sprints, key=lambda s: s.end_date or s.start_date or timezone.now().replace(year=1970))
-                    
         if resolved_sprint:
             sprint_obj = resolved_sprint
 
@@ -411,72 +520,18 @@ class ClickupConnector(BaseConnector):
         )
 
         # Generic Field Mapping from Config
-        from configuration.models import SourceConfiguration
-        try:
-            sc = SourceConfiguration.objects.get(id=source_id)
-            config_mapping = sc.config_json.get('field_mapping', {}) if sc.config_json else {}
-        except SourceConfiguration.DoesNotExist:
-            config_mapping = {}
-        # Unmapped keys fall back to the standard DMT custom-field names (get_cf_value matches id or
-        # name). Without this, a source with no field_mapping read none of the DMT fields -> 0% compliance.
-        config_mapping = {**DEFAULT_FIELD_NAMES, **{k: v for k, v in config_mapping.items() if v}}
+        # AI GENERATED CODE START
+        config_mapping = self._field_mapping(source_id)
+        # AI GENERATED CODE END
 
         # Custom Fields Extraction
         custom_fields = task.get('custom_fields', [])
         
         # Helper to find value by field ID or Name
         def get_cf_value(field_identifier):
-            if not field_identifier: return None
-            for cf in custom_fields:
-                if cf['id'] == field_identifier or cf['name'] == field_identifier:
-                    # Value extraction depends on type
-                    val = cf.get('value')
-                    
-                    # Handle labels (value is list of label IDs) -> Resolve to label text
-                    if cf.get('type') == 'labels' and val is not None:
-                        options = cf.get('type_config', {}).get('options', [])
-                        if isinstance(val, list) and val:
-                            names = []
-                            for label_id in val:
-                                for opt in options:
-                                    if opt.get('id') == label_id:
-                                        names.append(opt.get('label') or opt.get('name') or label_id)
-                                        break
-                            return names[0] if len(names) == 1 else (names if names else val)
-                        return val
-
-                    # Handle drop_down (value is index) -> Resolve to Name
-                    if cf.get('type') == 'drop_down' and val is not None:
-                        options = cf.get('type_config', {}).get('options', [])
-                        try:
-                            # 1. val can be an index (int) mapping to the element's orderindex
-                            if isinstance(val, int):
-                                for opt in options:
-                                    # Some ClickUp fields set 'orderindex'
-                                    if opt.get('orderindex') == val:
-                                        return opt.get('name')
-                                # Fallback to strict array indexing if orderindex isn't present
-                                return options[val].get('name') if val < len(options) else str(val)
-                            
-                            # 2. val can be a string representation of an index ("0", "1")
-                            if isinstance(val, str) and val.isdigit():
-                                idx = int(val)
-                                for opt in options:
-                                    if opt.get('orderindex') == idx:
-                                        return opt.get('name')
-                                # Fallback if orderindex is missing but it is an index string
-                                if idx < len(options):
-                                    return options[idx].get('name')
-                                    
-                            # 3. Sometimes ClickUp returns the option ID (UUID string) as value
-                            if isinstance(val, str) and not val.isdigit():
-                                for opt in options:
-                                    if opt.get('id') == val:
-                                        return opt.get('name')
-                        except (IndexError, KeyError, ValueError):
-                            pass
-                    return val
-            return None
+            # AI GENERATED CODE START
+            return self._cf_value(custom_fields, field_identifier)
+            # AI GENERATED CODE END
 
         # 1. AI Usage
         ai_field_id = config_mapping.get('ai_usage_id')
@@ -501,11 +556,9 @@ class ClickupConnector(BaseConnector):
         ai_exception = ai_exception_val is True or str(ai_exception_val).strip().lower() in ('y', 'yes', 'true', '1')
 
         # 2. PR Link
-        pr_link_id = config_mapping.get('pr_link_id')
-        pr_link = get_cf_value(pr_link_id)
-        # Filter out NA values
-        if isinstance(pr_link, str) and pr_link.lower() in ['na', 'n/a', 'none']:
-            pr_link = None
+        # AI GENERATED CODE START
+        pr_link = self._pr_link_value(custom_fields, config_mapping)
+        # AI GENERATED CODE END
         
         # 3. AC Quality
         ac_quality_id = config_mapping.get('ac_quality_id')

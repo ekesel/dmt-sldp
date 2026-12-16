@@ -771,6 +771,15 @@ class MetricService:
                 
                 User = get_user_model()
                 
+                # AI GENERATED CODE START
+                # Bugs: also the ones they share as a later ClickUp assignee (raw `assignees`), like ClickUp counts.
+                bug_filter = contrib_filter
+                for email in aliases:
+                    bug_filter |= Q(raw_source_data__assignees__contains=[{'email': email}])
+                dev_bugs = WorkItem.objects.filter(
+                    bug_filter, in_sprint(sprint), source_config_id__in=source_conf_ids, item_type__iexact='bug',
+                )
+                # AI GENERATED CODE END
                 user_mapping = UserIdentityMapping.objects.filter(canonical_email=canonical_email).first()
                 user_obj = User.objects.filter(email__iexact=canonical_email).first()
                 
@@ -814,6 +823,9 @@ class MetricService:
                         points += (contrib.get('story_points') or 0) if contrib else (wi.story_points or 0)
                     else:
                         points += wi.story_points or 0
+                    # AI GENERATED CODE START
+                    dev_bugs = dev_bugs.filter(~Q(source_config_id__in=sources_with_folders) | filters)
+                    # AI GENERATED CODE END
                 
                 # DMT Compliance (Standardized to ALL work items)
                 total_compliance_target = dev_work_items.count()
@@ -821,7 +833,9 @@ class MetricService:
                 compliance_rate = (compliant_count / total_compliance_target * 100) if total_compliance_target > 0 else 0
                 
                 # Quality
-                defects = base_work_items.filter(item_type__iexact='bug').count()
+                # AI GENERATED CODE START
+                defects = dev_bugs.distinct().count()
+                # AI GENERATED CODE END
                 avg_coverage = dev_work_items.aggregate(avg=Avg('coverage_percent'))['avg']
                 avg_ai_usage = dev_work_items.aggregate(avg=Avg('ai_usage_percent'))['avg'] or 0
                 avg_code_ai = dev_prs.filter(ANALYZED_PRS).aggregate(avg=Avg('ai_code_percent'))['avg'] or 0

@@ -728,10 +728,15 @@ def _dashboard_workload_row(project_id, sprint_ids, me, resolver):
 
     if not sprint_ids:
         return None
+    # AI GENERATED CODE START
+    params = {'sprint_ids': ','.join(map(str, sprint_ids))}
+    if project_id:
+        params['project_id'] = str(project_id)  # None = All Projects card
     request = SimpleNamespace(
-        query_params={'project_id': str(project_id), 'sprint_ids': ','.join(map(str, sprint_ids))},
+        query_params=params,
         user=SimpleNamespace(tenant=Tenant.objects.filter(schema_name=connection.schema_name).first()),
     )
+    # AI GENERATED CODE END
     rows = AssigneeDistributionView().get(request).data
     row = next((r for r in rows if resolver.resolve(r['email'].strip().lower()).lower() == me), None)
     if not row:
@@ -789,6 +794,14 @@ def _inject_workload(data_list, resolved_id, project_id=None, shown_sprint=None)
                     'total': 0, 'in_progress': 0, 'completed': 0, 'todo': 0, 'status': 'Underutilised'
                 }
                 continue
+            # AI GENERATED CODE START
+            # Same numbers as the dashboard All Projects Team Workload card for each project's running sprint.
+            if shown_sprint in (None, sprint_name):
+                row = _dashboard_workload_row(None, latest_ids, me, resolver)
+                if row:
+                    item['workload'] = row
+                    continue
+            # AI GENERATED CODE END
             sprint_items = WorkItem.objects.filter(sprint_id__in=latest_ids)
             days = [timezone.localdate()]
         else:
@@ -855,6 +868,22 @@ def _inject_workload(data_list, resolved_id, project_id=None, shown_sprint=None)
         }
 
 
+# AI GENERATED CODE START
+def _project_sprint(sprint_id, project_id):
+    """
+    (sprint, error) for the picked sprint. No sprint picked: (None, None). A sprint id that is not a number,
+    unknown, or of another project: (None, 400 response). The UI only offers the project's own sprints, so
+    this is a bad API call; it used to raise a 500.
+    """
+    if sprint_id in (None, '', 'null', 'undefined'):
+        return None, None
+    sprint = Sprint.objects.filter(id=sprint_id).first() if str(sprint_id).isdigit() else None
+    if sprint and SourceConfiguration.objects.filter(id=sprint.source_config_id, project_id=project_id).exists():
+        return sprint, None
+    return None, Response({"error": "Sprint does not belong to this project"}, status=400)
+# AI GENERATED CODE END
+
+
 class DeveloperMetricsView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -885,64 +914,57 @@ class DeveloperMetricsView(APIView):
             # --- Specific project ---
             metrics = list(metrics_qs.filter(project_id=project_id)[:limit])
             
-            sprint_obj = None
-            if sprint_id and sprint_id not in ['null', 'undefined', '']:
-                try:
-                    
-                    
-                    temp_sprint_obj = Sprint.objects.get(id=sprint_id)
-                    sc_ids = list(SourceConfiguration.objects.filter(project_id=project_id).values_list('id', flat=True))
-                    sprint_in_project = temp_sprint_obj.source_config_id in sc_ids
-                    
-                    if sprint_in_project:
-                        sprint_obj = temp_sprint_obj
-                        sprint_metric = next((m for m in metrics if m.sprint_name == sprint_obj.name), None)
-                    
-                    if not sprint_metric:
-                        # Fetch it if it exists but wasn't in top 5
-                        sprint_metric = DeveloperMetrics.objects.filter(
-                            developer_email__iexact=id,
+            # AI GENERATED CODE START
+            sprint_obj, error = _project_sprint(sprint_id, project_id)
+            if error:
+                return error
+            if sprint_obj:
+                sprint_metric = next((m for m in metrics if m.sprint_name == sprint_obj.name), None)
+
+                if not sprint_metric:
+                    # Fetch it if it exists but wasn't in top 5 (by the canonical email, so an alias in the URL works)
+                    sprint_metric = DeveloperMetrics.objects.filter(
+                        developer_email__iexact=resolved_id,
+                        project_id=project_id,
+                        sprint_name=sprint_obj.name
+                    ).first()
+
+                    if sprint_metric:
+                        metrics.append(sprint_metric)
+                    else:
+                        # Doesn't exist at all, construct an empty synthetic metric
+                        sprint_metric = DeveloperMetrics(
+                            developer_email=resolved_id,
                             project_id=project_id,
-                            sprint_name=sprint_obj.name
-                        ).first()
-                        
-                        if sprint_metric:
-                            metrics.append(sprint_metric)
-                        else:
-                            # Doesn't exist at all, construct an empty synthetic metric
-                            sprint_metric = DeveloperMetrics(
-                                developer_email=resolved_id,
-                                project_id=project_id,
-                                sprint_name=sprint_obj.name,
-                                sprint_end_date=sprint_obj.end_date.date() if sprint_obj.end_date else timezone.localdate(),
-                                story_points_completed=0,
-                                items_completed=0,
-                                commits_count=0,
-                                prs_authored=0,
-                                prs_merged=0,
-                                prs_reviewed=0,
-                                avg_review_time_hours=0,
-                                defects_attributed=0,
-                                coverage_avg_percent=0,
-                                dmt_compliance_rate=0,
-                                ai_usage_percent=0
-                            )
-                            metrics.append(sprint_metric)
-                            
-                    # Re-sort to maintain chronological order for the TrendingChart
-                    def _get_sort_date(m):
-                        d = m.sprint_end_date
-                        if not d:
-                            return date.min
-                        # This should no longer be needed now that we cast to date,
-                        # but keeping it for safety in case of DB anomalies.
-                        if isinstance(d, datetime):
-                            return d.date()
-                        return d
-                        
-                    metrics.sort(key=_get_sort_date, reverse=True)
-                except Sprint.DoesNotExist:
-                    pass
+                            sprint_name=sprint_obj.name,
+                            sprint_end_date=sprint_obj.end_date.date() if sprint_obj.end_date else timezone.localdate(),
+                            story_points_completed=0,
+                            items_completed=0,
+                            commits_count=0,
+                            prs_authored=0,
+                            prs_merged=0,
+                            prs_reviewed=0,
+                            avg_review_time_hours=0,
+                            defects_attributed=0,
+                            coverage_avg_percent=0,
+                            dmt_compliance_rate=0,
+                            ai_usage_percent=0
+                        )
+                        metrics.append(sprint_metric)
+
+                # Re-sort to maintain chronological order for the TrendingChart
+                def _get_sort_date(m):
+                    d = m.sprint_end_date
+                    if not d:
+                        return date.min
+                    # This should no longer be needed now that we cast to date,
+                    # but keeping it for safety in case of DB anomalies.
+                    if isinstance(d, datetime):
+                        return d.date()
+                    return d
+
+                metrics.sort(key=_get_sort_date, reverse=True)
+            # AI GENERATED CODE END
 
             if metrics and hasattr(metrics[0], '__dict__'):
                 serializer = DeveloperMetricsSerializer(metrics, many=True)
@@ -1076,46 +1098,38 @@ class DeveloperComparisonView(APIView):
 
         else:
             # --- Specific Project ---
-            sprint_id = request.query_params.get('sprint_id')
-            last_sprint = None
-            requested_sprint_name = None
-
-            if sprint_id and sprint_id not in ['null', 'undefined', '']:
-                try:
-                    
-                    temp_sprint_obj = Sprint.objects.get(id=sprint_id)
-                    sc_ids = list(SourceConfiguration.objects.filter(project_id=project_id).values_list('id', flat=True))
-                    sprint_in_project = temp_sprint_obj.source_config_id in sc_ids
-                    
-                    if sprint_in_project:
-                        sprint_obj = temp_sprint_obj
-                        requested_sprint_name = sprint_obj.name
-                        last_sprint = SprintMetrics.objects.filter(
-                            project_id=project_id,
-                            sprint_name=sprint_obj.name
-                        ).first()
-                except Sprint.DoesNotExist:
-                    pass
-
-            if not last_sprint and not requested_sprint_name:
-                last_sprint = SprintMetrics.objects.filter(
-                    project_id=project_id
+            # AI GENERATED CODE START
+            sprint_obj, error = _project_sprint(request.query_params.get('sprint_id'), project_id)
+            if error:
+                return error
+            if sprint_obj:
+                sprint_name = sprint_obj.name
+            else:
+                # No sprint picked: the sprint the Velocity card shows — the developer's latest row in this
+                # project (same order as DeveloperMetricsView). Taking the project's latest SprintMetrics row
+                # instead picked the running sprint (0 / 0) and a different sprint than the card's value.
+                latest_row = DeveloperMetrics.objects.filter(
+                    developer_email__iexact=resolved_id, project_id=project_id
                 ).order_by('-sprint_end_date').first()
+                if latest_row:
+                    sprint_name = latest_row.sprint_name
+                else:
+                    # Developer has no rows here: the project's latest completed sprint for the team average.
+                    latest_done = SprintMetrics.objects.filter(
+                        project_id=project_id, sprint_end_date__lt=timezone.localdate()
+                    ).order_by('-sprint_end_date').first()
+                    if not latest_done:
+                        return Response({})
+                    sprint_name = latest_done.sprint_name
 
-            if not last_sprint:
-                if requested_sprint_name:
-                    res_data = {
-                        "velocity": {"you": 0, "team_avg": 0},
-                        "compliance": {"you": 0, "team_avg": 0},
-                        "sprint_name": requested_sprint_name,
-                    }
-                    _inject_workload([res_data], resolved_id, project_id)
-                    return Response(res_data)
-                return Response({})
+            last_sprint = SprintMetrics.objects.filter(
+                project_id=project_id, sprint_name=sprint_name
+            ).order_by('-sprint_end_date').first()
 
             dev_agg = DeveloperMetrics.objects.filter(
-                developer_email__iexact=id,
-                sprint_name=last_sprint.sprint_name,
+                developer_email__iexact=resolved_id,
+                sprint_name=sprint_name,
+                # AI GENERATED CODE END
                 project_id=project_id
             ).aggregate(
                 story_points_completed=Sum('story_points_completed'),
@@ -1130,7 +1144,9 @@ class DeveloperComparisonView(APIView):
             inactive_user_emails = get_inactive_user_emails_expanded(tenant=getattr(request.user, 'tenant', None))
 
             team_agg = DeveloperMetrics.objects.filter(
-                sprint_name=last_sprint.sprint_name,
+                # AI GENERATED CODE START
+                sprint_name=sprint_name,
+                # AI GENERATED CODE END
                 project_id=project_id
             ).exclude(developer_email__in=inactive_user_emails).values('developer_email').annotate(
                 total_points=Sum('story_points_completed')
@@ -1141,9 +1157,12 @@ class DeveloperComparisonView(APIView):
                 "velocity": {"you": round(dev_points, 2), "team_avg": team_avg_points},
                 "compliance": {
                     "you": round(dev_compliance, 2),
-                    "team_avg": round(last_sprint.compliance_rate_percent, 2),
+                    # AI GENERATED CODE START
+                    # A picked sprint with no rollup row yet shows 0, as before.
+                    "team_avg": round(last_sprint.compliance_rate_percent or 0, 2) if last_sprint else 0,
                 },
-                "sprint_name": last_sprint.sprint_name,
+                "sprint_name": sprint_name,
+                # AI GENERATED CODE END
             }
             _inject_workload([res_data], resolved_id, project_id)
             return Response(res_data)
@@ -1804,6 +1823,10 @@ class AssigneeDistributionView(APIView):
             
                 projects = Project.objects.all()
                 relevant_sprint_ids = []
+                # AI GENERATED CODE START
+                # Explicit sprint pick (e.g. each project's running sprint for the developer page) overrides the window.
+                picked_ids = [i for i in (request.query_params.get('sprint_ids') or '').split(',') if i.isdigit()]
+                # AI GENERATED CODE END
                 # Old sprints of projects that stopped running sprints don't belong in "last N sprints".
                 # ponytail: assumes 2-week sprints for the cut-off; store sprint length if teams differ a lot.
                 cutoff = now - timezone.timedelta(days=window * 14)
@@ -1814,7 +1837,11 @@ class AssigneeDistributionView(APIView):
                     if not proj_source_ids:
                         continue
                     sprint_qs = Sprint.objects.filter(source_config_id__in=proj_source_ids).order_by(F('end_date').desc(nulls_last=True), F('start_date').desc(nulls_last=True))
-                    if date_filtered:
+                    # AI GENERATED CODE START
+                    if picked_ids:
+                        sprint_qs = sprint_qs.filter(id__in=picked_ids)
+                    elif date_filtered:
+                    # AI GENERATED CODE END
                         sprint_qs = sprint_qs.filter(end_date__lt=now)
                         if start_date:
                             sprint_qs = sprint_qs.filter(end_date__gte=start_date)

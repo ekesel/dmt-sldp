@@ -1,6 +1,9 @@
 from typing import Dict, Any, List, Optional, Callable
 import requests
 import base64
+# AI GENERATED CODE START
+import re
+# AI GENERATED CODE END
 from ..base import BaseConnector
 import logging
 from urllib.parse import urlparse, unquote, quote
@@ -202,6 +205,12 @@ class AzureDevOpsConnector(BaseConnector):
         # Resolve parent-child subtask relationships
         self._post_sync_linking(source_id)
 
+        # AI GENERATED CODE START
+        # Re-derive every item's sprint from its stored Iteration fields. Incremental sync only
+        # re-fetches changed items, so a sprint set by older logic would otherwise never be corrected.
+        self._reresolve_sprints(source_id)
+        # AI GENERATED CODE END
+
         # 5. Post-sync: Resolve multi-assignee attribution and bubble DMT fields
         self._post_sync_attribution(source_id)
 
@@ -211,32 +220,74 @@ class AzureDevOpsConnector(BaseConnector):
 
         return {'item_count': item_count}
 
+    # AI GENERATED CODE START
+    @staticmethod
+    def _resolve_sprint(source_id: int, fields: Dict[str, Any], sprints: Optional[list] = None):
+        """
+        The sprint an item is currently in, from its ADO Iteration fields: exact IterationId first,
+        then the last segment of IterationPath when that name is unique in the source. A path that is
+        just the project root means backlog (no sprint). `sprints` lets bulk callers pass a preloaded list.
+        """
+        if sprints is None:
+            sprints = list(Sprint.objects.filter(source_config_id=source_id).only('id', 'external_id', 'name'))
+        iteration_id = fields.get('System.IterationId')
+        if iteration_id:
+            for s in sprints:
+                if s.external_id == str(iteration_id):
+                    return s
+        iteration_path = fields.get('System.IterationPath')
+        if iteration_path and '\\' in iteration_path:
+            sprint_name = iteration_path.split('\\')[-1]
+            # Teams can reuse a sprint name; only link when the name is unambiguous.
+            same_name = [s for s in sprints if s.name == sprint_name]
+            if len(same_name) == 1:
+                return same_name[0]
+        return None
+
+    def _reresolve_sprints(self, source_id: int):
+        """Point every item at the sprint its stored Iteration fields name (see _resolve_sprint)."""
+        from data.models import WorkItem
+
+        sprints = list(Sprint.objects.filter(source_config_id=source_id).only('id', 'external_id', 'name'))
+        changed = []
+        for item in WorkItem.objects.filter(source_config_id=source_id).only('id', 'sprint_id', 'raw_source_data').iterator(chunk_size=500):
+            fields = (item.raw_source_data or {}).get('fields')
+            if not fields:
+                continue
+            sprint = self._resolve_sprint(source_id, fields, sprints)
+            sprint_id = sprint.id if sprint else None
+            if sprint_id != item.sprint_id:
+                item.sprint_id = sprint_id
+                changed.append(item)
+        if changed:
+            WorkItem.objects.bulk_update(changed, ['sprint'], batch_size=500)
+            logger.info(f"ADO source {source_id}: re-resolved sprint for {len(changed)} item(s)")
+    # AI GENERATED CODE END
+
     def _post_sync_linking(self, source_id: int):
         """
         Link ADO sub-tasks to parent stories.
         """
         from data.models import WorkItem
 
-        # Resolve Parent Linkage for ADO tasks using 'System.LinkTypes.Hierarchy-Reverse' relationship
-        broken_links = WorkItem.objects.filter(
-            source_config_id=source_id,
-            parent__isnull=True
-        )
-        for item in broken_links:
-            relations = (item.raw_source_data or {}).get('relations', []) or []
-            for rel in relations:
-                if rel.get('rel') == 'System.LinkTypes.Hierarchy-Reverse':
-                    parent_url = rel.get('url')
-                    if parent_url:
-                        parent_ext_id = parent_url.split('/')[-1]
-                        parent_obj = WorkItem.objects.filter(
-                            source_config_id=source_id,
-                            external_id=parent_ext_id
-                        ).first()
-                        if parent_obj:
-                            item.parent = parent_obj
-                            item.save()
-                            break
+        # AI GENERATED CODE START
+        # Parent = the item's current 'System.LinkTypes.Hierarchy-Reverse' relation in ADO. Re-derived for every
+        # item, not only unlinked ones: a parent changed or removed in ADO used to keep the old link forever,
+        # so a story-level item could stay hidden as a "sub-task" (QA rule set, Step 1).
+        id_by_ext = dict(WorkItem.objects.filter(source_config_id=source_id).values_list('external_id', 'id'))
+        for item in WorkItem.objects.filter(source_config_id=source_id).only('id', 'parent_id', 'raw_source_data').iterator(chunk_size=500):
+            raw = item.raw_source_data or {}
+            if 'relations' not in raw:
+                continue  # fetched without relations: nothing to go on
+            parent_id = None
+            for rel in raw.get('relations') or []:
+                if rel.get('rel') == 'System.LinkTypes.Hierarchy-Reverse' and rel.get('url'):
+                    parent_id = id_by_ext.get(rel['url'].split('/')[-1])
+                    break
+            if parent_id != item.parent_id:
+                item.parent_id = parent_id
+                item.save(update_fields=['parent'])
+        # AI GENERATED CODE END
 
         # Clear compliance metrics from ADO tasks (compliance rules apply only to stories/issues, not leaf tasks)
         WorkItem.objects.filter(
@@ -491,6 +542,32 @@ class AzureDevOpsConnector(BaseConnector):
         # Anything else (In Testing, In Review, QA, ...) is still being worked on.
         return 'in_progress'
 
+    # AI GENERATED CODE START
+    @staticmethod
+    def _pr_links_from_fields(fields: Dict[str, Any]) -> list:
+        """PR URLs in a work item's PR Link field."""
+        pr_link_val = fields.get('Custom.PRLink') or fields.get('Custom.PullRequestLink')
+        pr_links = []
+        if pr_link_val and isinstance(pr_link_val, str):
+            # Extract URLs from raw text or HTML hrefs (exclude commas, brackets, spaces)
+            found_urls = re.findall(r'(https?://[^\s<",>]+)', pr_link_val)
+            # ADO sometimes allows weird spaced URLs, normalize them
+            for u in found_urls:
+                clean_url = u.strip().replace(' ', '%20')
+                if clean_url not in pr_links:
+                    pr_links.append(clean_url)
+        return pr_links
+
+    def _raw_ac_quality_text(self, item):
+        raw = item.raw_source_data or {}
+        return (raw.get('fields') or {}).get('Custom.ACQuality')
+
+    def _raw_pr_links(self, item):
+        raw = item.raw_source_data or {}
+        fields = raw.get('fields')
+        return self._pr_links_from_fields(fields) if isinstance(fields, dict) else None
+    # AI GENERATED CODE END
+
     def _process_work_item(self, item: Dict, source_id: int):
         fields = item.get('fields', {})
         external_id = str(item.get('id'))
@@ -547,24 +624,9 @@ class AzureDevOpsConnector(BaseConnector):
         updated_at = self._parse_date(fields.get('System.ChangedDate')) or timezone.now()
 
         # Link to Sprint (Iteration)
-        # Attempt to match by exact IterationId first (most reliable)
-        iteration_info = fields.get('System.IterationId')
-        sprint_obj = None
-        if iteration_info:
-             sprint_obj = Sprint.objects.filter(source_config_id=source_id, external_id=str(iteration_info)).first()
-        
-        # Fallback to name-based matching if ID fails or IterationPath is provided
-        if not sprint_obj:
-            iteration_path = fields.get('System.IterationPath')
-            if iteration_path and '\\' in iteration_path:
-                parts = iteration_path.split('\\')
-                if len(parts) > 1:
-                    sprint_name = parts[-1]
-                    # Teams can reuse a sprint name; only link when the name is unambiguous.
-                    same_name = list(Sprint.objects.filter(source_config_id=source_id, name=sprint_name)[:2])
-                    sprint_obj = same_name[0] if len(same_name) == 1 else None
-        # No iteration (path is just the project root) = backlog: leave sprint empty. It used to go to the
-        # latest sprint, inflating that sprint and moving to the next one on every resync.
+        # AI GENERATED CODE START
+        sprint_obj = self._resolve_sprint(source_id, fields)
+        # AI GENERATED CODE END
 
         # Extract DMT Compliance Custom Fields from ADO
         
@@ -593,7 +655,9 @@ class AzureDevOpsConnector(BaseConnector):
         if signoff_val:
             if isinstance(signoff_val, bool):
                 reviewer_signoff = signoff_val
-            elif isinstance(signoff_val, str) and signoff_val.strip().upper() in ['Y', 'YES', 'TRUE']:
+            # AI GENERATED CODE START
+            elif str(signoff_val).strip().upper() in ['Y', 'YES', 'TRUE', '1']:  # Yes / True / 1, as Jira and ClickUp
+            # AI GENERATED CODE END
                 reviewer_signoff = True
                 
         # 4. Story Points (Check multiple common field names)
@@ -638,17 +702,9 @@ class AzureDevOpsConnector(BaseConnector):
         dmt_exception_reason = fields.get('Custom.DMTExceptionDetails') or fields.get('Custom.DMTExceptionReason') or ""
 
         # 8. PR Link
-        pr_link_val = fields.get('Custom.PRLink') or fields.get('Custom.PullRequestLink')
-        pr_links = []
-        if pr_link_val and isinstance(pr_link_val, str):
-            import re
-            # Extract URLs from raw text or HTML hrefs (exclude commas, brackets, spaces)
-            found_urls = re.findall(r'(https?://[^\s<",>]+)', pr_link_val)
-            # ADO sometimes allows weird spaced URLs, normalize them
-            for u in found_urls:
-                clean_url = u.strip().replace(' ', '%20')
-                if clean_url not in pr_links:
-                    pr_links.append(clean_url)
+        # AI GENERATED CODE START
+        pr_links = self._pr_links_from_fields(fields)
+        # AI GENERATED CODE END
 
         # 9. PM Name / Tech Lead Name
         ado_config_mapping = self.config.get('field_mapping', {})
