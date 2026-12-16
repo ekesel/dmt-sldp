@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from django.db.models.signals import post_save
 from django.utils import timezone
@@ -125,15 +125,22 @@ class CoAssignedBugsTest(TenantTestCase):
         sprint = Sprint.objects.create(external_id='s41', source_config_id=src.id, name='Sprint 41',
                                        start_date=at(1), end_date=at(14), status='completed')
 
-        def bug(ext, assignees):
+        def bug(ext, assignees, status='done'):
             WorkItem.objects.create(
                 external_id=ext, source_config_id=src.id, sprint=sprint, title=ext, item_type='bug',
-                status='done', status_category='done', assignee_email=assignees[0], resolved_at=at(5),
+                status=status, status_category=status, assignee_email=assignees[0], resolved_at=at(5),
                 raw_source_data={'assignees': [{'email': e} for e in assignees]}, created_at=at(2), updated_at=at(5),
             )
 
         bug('b1', ['anushka@x.test', 'niharika@x.test', 'qa@x.test'])
         bug('b2', ['niharika@x.test'])
+        # AI GENERATED CODE START
+        bug('b3', ['niharika@x.test'], status='in_progress')  # open bug: not counted, like the dashboard KPI
+        WorkItem.objects.create(  # done before the sprint started: ClickUp's report leaves it out, so does the KPI
+            external_id='b4', source_config_id=src.id, sprint=sprint, title='b4', item_type='bug', status='done',
+            status_category='done', assignee_email='niharika@x.test', resolved_at=at(1) - timedelta(days=3), created_at=at(1) - timedelta(days=5), updated_at=at(1) - timedelta(days=3),
+        )
+        # AI GENERATED CODE END
         MetricService.populate_developer_metrics(sprint.id)
 
         defects = dict(DeveloperMetrics.objects.filter(sprint_name='Sprint 41').values_list('developer_email', 'defects_attributed'))
