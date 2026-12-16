@@ -22,6 +22,11 @@ NOT_FIXED_BUG_STATUSES = (
     | Q(status__iexact='closed')  # only bugs moved to Done count as resolved
 )
 
+# AI GENERATED CODE START
+# Resolved bugs: done only ('Dev Approved' not counted), minus bugs closed without a fix.
+RESOLVED_BUGS = Q(item_type__iexact='bug') & Q(status_category='done') & ~NOT_FIXED_BUG_STATUSES
+# AI GENERATED CODE END
+
 
 def resolved_in_sprint(sprint):
     """
@@ -36,6 +41,35 @@ def resolved_in_sprint(sprint):
     if close:
         window &= Q(resolved_at__date__lte=timezone.localtime(close).date())
     return window
+
+
+ADO_CLOSED_DATE = 'raw_source_data__fields__Microsoft.VSTS.Common.ClosedDate'
+ADO_STATE_CHANGE_DATE = 'raw_source_data__fields__Microsoft.VSTS.Common.StateChangeDate'
+
+
+def _dt(value):
+    return parse_datetime(value) if isinstance(value, str) else None
+
+
+def source_metric_rules(source_config_id):
+    """
+    Per-source overrides in SourceConfiguration.config_json, for boards whose PM counts differently
+    from the tool's own done category. VEDA: {"metric_done_statuses": ["Done", "Dev Approved"],
+    "metric_item_types": ["issue"], "cycle_time_start": "created"}. Empty = default rules.
+    """
+    cfg = SourceConfiguration.objects.filter(id=source_config_id).values_list('config_json', flat=True).first() or {}
+    return {k: cfg[k] for k in ('metric_done_statuses', 'metric_item_types', 'cycle_time_start') if cfg.get(k)}
+
+
+def apply_done_rules(work_items, rules):
+    """The source's own done set (status names case-insensitive, item types as stored, lower-case)."""
+    statuses = Q()
+    for status in rules['metric_done_statuses']:
+        statuses |= Q(status__iexact=status)
+    done = work_items.filter(statuses)
+    if rules.get('metric_item_types'):
+        done = done.filter(item_type__in=[t.lower() for t in rules['metric_item_types']])
+    return done
 
 
 def in_sprint(sprint):
@@ -175,21 +209,28 @@ class MetricService:
         return (parse_datetime(first_resolution) if isinstance(first_resolution, str) else None) or resolved
 
     @staticmethod
-    def calculate_cycle_time(items_qs):
+    def calculate_cycle_time(items_qs, from_created=False):
         """
         Average cycle time in working days (weekends & holidays excluded), same as ClickUp:
         working days elapsed after the start day up to the done day (Mon -> Tue = 1, same day = 0).
         Items without a start date are skipped — created -> done is lead time, not cycle time.
+        from_created (per-source 'cycle_time_start': 'created', ADO): created -> ADO close date, as the
+        VEDA PM board counts it. items_qs is then already the source's own done set, so no
+        status_category filter — 'Dev Approved' can sit outside ADO's done category.
         """
-        items = items_qs.filter(status_category='done', resolved_at__isnull=False, started_at__isnull=False)
-        if not items.exists():
+        if from_created:
+            rows = items_qs.values_list('created_at', 'resolved_at', ADO_CLOSED_DATE, ADO_STATE_CHANGE_DATE)
+            spans = [(created, _dt(closed) or _dt(changed) or resolved) for created, resolved, closed, changed in rows]
+        else:
+            rows = items_qs.filter(status_category='done', resolved_at__isnull=False, started_at__isnull=False) \
+                .values_list('started_at', 'resolved_at', MetricService.FIRST_RESOLUTION)
+            spans = [(start, MetricService.cycle_end(resolved, first)) for start, resolved, first in rows]
+        if not spans:
             return 0
 
         holiday_dates = MetricService.holiday_dates()
-        rows = items.values_list('started_at', 'resolved_at', MetricService.FIRST_RESOLUTION)
         durations = [
-            d for d in (MetricService.working_days(start, MetricService.cycle_end(resolved, first), holiday_dates)
-                        for start, resolved, first in rows)
+            d for d in (MetricService.working_days(start, end, holiday_dates) for start, end in spans if start and end)
             if d is not None
         ]
 
@@ -224,6 +265,7 @@ class MetricService:
         # Bugs Resolved uses the sprint's date window for Jira sprints only (see resolved_in_sprint).
         is_jira_sprint = SourceConfiguration.objects.filter(id=sprint.source_config_id, source_type='jira').exists()
         is_clickup_sprint = SourceConfiguration.objects.filter(id=sprint.source_config_id, source_type='clickup').exists()
+        rules = source_metric_rules(sprint.source_config_id)
         
         results = []
         for project in projects:
@@ -300,7 +342,10 @@ class MetricService:
                 if not own_sprint and not all_items_qs.exists():
                     continue # Skip projects with no items of any type in this sprint
 
-            completed_items = counted_done(work_items.filter(status_category='done'), sprint, is_clickup_sprint)
+            if rules.get('metric_done_statuses'):
+                completed_items = apply_done_rules(work_items, rules)
+            else:
+                completed_items = counted_done(work_items.filter(status_category='done'), sprint, is_clickup_sprint)
 
             # 2. Velocity & Points
             points_stats = completed_items.aggregate(total_points=Sum('story_points'))
@@ -315,7 +360,7 @@ class MetricService:
                         ~Q(source_config_id__in=sources_with_folders) | filters
                     )
             
-            done_bugs = all_sprint_items.filter(status_category='done', item_type__iexact='bug').exclude(NOT_FIXED_BUG_STATUSES)
+            done_bugs = all_sprint_items.filter(RESOLVED_BUGS)
             # ponytail: Jira only. ClickUp/ADO bugs are often bulk-closed weeks after the sprint
             # (40 Tatva bugs share one resolved date), so the window would zero them out.
             if is_jira_sprint:
@@ -334,7 +379,8 @@ class MetricService:
             defects = all_sprint_items.filter(item_type__iexact='bug').count()
             
             # 6. Cycle Time
-            avg_cycle_time = MetricService.calculate_cycle_time(completed_items)
+            avg_cycle_time = MetricService.calculate_cycle_time(
+                completed_items, from_created=rules.get('cycle_time_start') == 'created')
 
             # 7. AI Usage (Rollup from WorkItems and PRs)
             avg_ai_usage = work_items.filter(ai_usage_percent__gt=0).aggregate(avg=Avg('ai_usage_percent'))['avg'] or 0
@@ -482,7 +528,7 @@ class MetricService:
             compliance_rate = (compliant_items / total_items * 100) if total_items > 0 else 0
 
             total_pts = story_items.filter(status_category='done').aggregate(pts=Sum('story_points'))['pts'] or 0
-            bugs_resolved = work_items_qs.filter(status_category='done', item_type__iexact='bug').exclude(NOT_FIXED_BUG_STATUSES).count()
+            bugs_resolved = work_items_qs.filter(RESOLVED_BUGS).count()
             avg_ai = story_items.filter(ai_usage_percent__gt=0).aggregate(avg=Avg('ai_usage_percent'))['avg'] or 0
             avg_cycle = MetricService.calculate_cycle_time(story_items)
 
@@ -589,7 +635,7 @@ class MetricService:
             dynamic_velocities.append(v)
             # Add bugs completed in this sprint
             sprint_items = total_items_qs.filter(sprint=s)
-            total_bugs_dynamic += sprint_items.filter(status_category='done', item_type='bug').count()
+            total_bugs_dynamic += sprint_items.filter(RESOLVED_BUGS).count()
         
         if dynamic_velocities:
             avg_points = sum(v['total_points'] for v in dynamic_velocities) / len(dynamic_velocities)
@@ -723,6 +769,16 @@ class MetricService:
                     in_sprint(sprint),
                     source_config_id__in=source_conf_ids,
                 )
+                # AI GENERATED CODE START
+                # Bugs: also the ones they share as a later ClickUp assignee (raw `assignees`), like ClickUp counts.
+                # Only resolved bugs, same rule as the dashboard Bugs KPI.
+                bug_filter = contrib_filter
+                for email in aliases:
+                    bug_filter |= Q(raw_source_data__assignees__contains=[{'email': email}])
+                dev_bugs = WorkItem.objects.filter(
+                    bug_filter, RESOLVED_BUGS, in_sprint(sprint), source_config_id__in=source_conf_ids,
+                )
+                # AI GENERATED CODE END
                 dev_work_items = base_work_items.filter(story_filter)
                 
                 # Active Folder Filtering
@@ -766,20 +822,14 @@ class MetricService:
                     dev_work_items = dev_work_items.filter(
                         ~Q(source_config_id__in=sources_with_folders) | filters
                     )
+                    # AI GENERATED CODE START
+                    dev_bugs = dev_bugs.filter(~Q(source_config_id__in=sources_with_folders) | filters)
+                    # AI GENERATED CODE END
                 
                 # Expand aliases to include all known identities (e.g. ADO email, GitHub login username, no-reply emails)
                 
                 User = get_user_model()
                 
-                # AI GENERATED CODE START
-                # Bugs: also the ones they share as a later ClickUp assignee (raw `assignees`), like ClickUp counts.
-                bug_filter = contrib_filter
-                for email in aliases:
-                    bug_filter |= Q(raw_source_data__assignees__contains=[{'email': email}])
-                dev_bugs = WorkItem.objects.filter(
-                    bug_filter, in_sprint(sprint), source_config_id__in=source_conf_ids, item_type__iexact='bug',
-                )
-                # AI GENERATED CODE END
                 user_mapping = UserIdentityMapping.objects.filter(canonical_email=canonical_email).first()
                 user_obj = User.objects.filter(email__iexact=canonical_email).first()
                 
@@ -823,9 +873,6 @@ class MetricService:
                         points += (contrib.get('story_points') or 0) if contrib else (wi.story_points or 0)
                     else:
                         points += wi.story_points or 0
-                    # AI GENERATED CODE START
-                    dev_bugs = dev_bugs.filter(~Q(source_config_id__in=sources_with_folders) | filters)
-                    # AI GENERATED CODE END
                 
                 # DMT Compliance (Standardized to ALL work items)
                 total_compliance_target = dev_work_items.count()
@@ -834,6 +881,12 @@ class MetricService:
                 
                 # Quality
                 # AI GENERATED CODE START
+                # Same sprint rules as the dashboard Bugs KPI (populate_sprint_metrics).
+                sprint_type = source_config.source_type if source_config else None
+                if sprint_type == 'jira':
+                    dev_bugs = dev_bugs.filter(resolved_in_sprint(sprint))
+                else:
+                    dev_bugs = counted_done(dev_bugs, sprint, sprint_type == 'clickup')
                 defects = dev_bugs.distinct().count()
                 # AI GENERATED CODE END
                 avg_coverage = dev_work_items.aggregate(avg=Avg('coverage_percent'))['avg']
