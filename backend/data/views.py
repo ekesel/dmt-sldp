@@ -418,7 +418,12 @@ class DeveloperListView(APIView):
         from data.analytics.identity_resolver import get_inactive_user_emails_expanded, get_non_developer_user_emails_expanded
         inactive_user_emails = get_inactive_user_emails_expanded(tenant=getattr(request.user, 'tenant', None))
         non_dev_emails = get_non_developer_user_emails_expanded(tenant=getattr(request.user, 'tenant', None))
-        
+        # AI GENERATED CODE START
+        # Whitelist: only users whose role_category is DEVELOPER (role-less sync users are excluded)
+        from data.analytics.identity_resolver import get_developer_user_emails_expanded
+        developer_emails = get_developer_user_emails_expanded(tenant=getattr(request.user, 'tenant', None))
+        # AI GENERATED CODE END
+
         queryset = DeveloperMetrics.objects.exclude(developer_email__isnull=True).exclude(developer_email='')
         
         exclude_emails = set(inactive_user_emails).union(set(non_dev_emails))
@@ -445,9 +450,13 @@ class DeveloperListView(APIView):
             raw_email = (m['developer_email'] or '').strip().lower()
             if not raw_email:
                 continue
-                
+
             email = resolver.resolve(raw_email)
-            
+            # AI GENERATED CODE START
+            if raw_email not in developer_emails and email.lower() not in developer_emails:
+                continue
+            # AI GENERATED CODE END
+
             # Find the actual name:
             # 1. Check if the canonical email (or any alias) has a registered name in User table
             full_name = ""
