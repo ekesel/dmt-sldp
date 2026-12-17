@@ -207,7 +207,15 @@ export default function DeveloperDetailsPage({
     .slice(0, 5);
 
   return (
-    <div className="min-h-full bg-background p-2.5 sm:p-6 lg:p-8 pb-16 sm:pb-20 selection:bg-primary/30 overflow-x-hidden w-full">
+    <div className="relative min-h-full bg-background p-2.5 sm:p-6 lg:p-8 pb-16 sm:pb-20 selection:bg-primary/30 overflow-x-hidden w-full" aria-busy={loading}>
+      {loading && developer && (
+        <div className="absolute inset-0 z-40 flex items-start justify-center bg-background/70 pt-24 backdrop-blur-sm" role="status" aria-live="polite">
+          <div className="flex items-center gap-3 rounded-xl border border-border bg-card px-5 py-3 shadow-lg">
+            <div className="h-6 w-6 animate-spin rounded-full border-4 border-primary/20 border-t-primary" />
+            <span className="text-sm font-medium text-muted-foreground">Updating developer performance data...</span>
+          </div>
+        </div>
+      )}
       <div className="max-w-7xl mx-auto space-y-5 sm:space-y-10 lg:space-y-12 text-foreground w-full">
         <header className="space-y-4 sm:space-y-6">
           <button
