@@ -142,3 +142,27 @@ def get_non_developer_user_emails_expanded(tenant=None):
             expanded.add(email)
             
     return list(expanded)
+
+
+# AI GENERATED CODE START
+def get_developer_user_emails_expanded(tenant=None):
+    """
+    Lowercased emails (plus mapped aliases) of active users whose role_category is DEVELOPER.
+    Users with no role (e.g. auto-created by sync) are not developers.
+    """
+    User = get_user_model()
+    qs = User.objects.filter(is_active=True, role__role_category__iexact='DEVELOPER')
+    if tenant:
+        qs = qs.filter(tenant=tenant)
+
+    resolver = IdentityResolver()
+    resolver.load()
+
+    expanded = set()
+    for email in qs.values_list('email', flat=True):
+        if email:
+            email = email.strip().lower()
+            expanded.add(email)
+            expanded.update(a.lower() for a in resolver.all_aliases(resolver.resolve(email)))
+    return expanded
+# AI GENERATED CODE END
