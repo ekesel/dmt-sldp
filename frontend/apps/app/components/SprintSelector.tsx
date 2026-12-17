@@ -29,6 +29,10 @@ export interface SprintSelectorProps {
     showClearButton?: boolean;
 }
 
+/** Returns whether a sprint is marked active, regardless of API casing. */
+const isActiveSprint = (sprint: Sprint): boolean =>
+    sprint.status?.trim().toLowerCase() === 'active';
+
 export const SprintSelector = React.memo(({
     projectId,
     selectedSprintId = null,
@@ -271,10 +275,10 @@ export const SprintSelector = React.memo(({
                                                 )}>
                                                     {isChecked && <Check size={11} strokeWidth={3} />}
                                                 </div>
-                                                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${sprint.status === 'active' ? 'bg-accent' : 'bg-muted-foreground/40'}`} />
+                                                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isActiveSprint(sprint) ? 'bg-accent' : 'bg-muted-foreground/40'}`} />
                                                 <span className="break-words whitespace-normal text-left leading-snug">{sprint.name}</span>
                                             </div>
-                                            {sprint.status === 'active' && (
+                                            {isActiveSprint(sprint) && (
                                                 <span className="text-[0.5625rem] font-black uppercase tracking-wider text-accent bg-accent/10 px-1.5 py-0.5 rounded shrink-0 ml-1.5">
                                                     Active
                                                 </span>
@@ -346,10 +350,10 @@ export const SprintSelector = React.memo(({
                                     className={`w-full px-3 sm:px-4 py-2 sm:py-2.5 text-left text-xs sm:text-sm hover:bg-accent flex items-center justify-between gap-2 transition-colors cursor-pointer ${String(selectedSprintId) === String(sprint.id) ? 'text-primary bg-accent/50 font-semibold' : 'text-muted-foreground'}`}
                                 >
                                     <div className="flex items-center gap-2 min-w-0 flex-1">
-                                        <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${sprint.status === 'active' ? 'bg-accent' : 'bg-muted-foreground'}`} />
+                                        <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${isActiveSprint(sprint) ? 'bg-accent' : 'bg-muted-foreground'}`} />
                                         <span className="break-words whitespace-normal text-left leading-snug">{sprint.name}</span>
                                     </div>
-                                    {sprint.status === 'active' && (
+                                    {isActiveSprint(sprint) && (
                                         <span className="text-[0.5625rem] font-black uppercase tracking-wider text-accent bg-accent/10 px-1.5 py-0.5 rounded flex-shrink-0 ml-1.5">
                                             Active
                                         </span>
