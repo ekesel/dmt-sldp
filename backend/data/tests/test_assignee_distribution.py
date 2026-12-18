@@ -163,3 +163,18 @@ class AssigneeDistributionViewTest(TenantTestCase):
         self.assertEqual(workload['status'], dash['workload_status'])
         self.assertEqual((workload['ideal_min'], workload['ideal_max']), (dash['ideal_min'], dash['ideal_max']))
     # AI GENERATED CODE END
+
+    # AI GENERATED CODE START
+    def test_developer_page_ideal_range_without_items(self):
+        """No items in the sprint: card still shows the ideal range (level x allocation), not '–'."""
+        from data.views import _inject_workload
+        sprint = self.sprints[1]
+        sprint.source_config_id = self.source1.id
+        sprint.save()
+        page = [{'sprint_name': sprint.name}]
+        _inject_workload(page, 'idle.dev@example.com', str(self.project1.id))
+        workload = page[0]['workload']
+        self.assertEqual((workload['total'], workload['status']), (0, 'Underutilised'))
+        self.assertIsNotNone(workload['ideal_min'])
+        self.assertGreaterEqual(workload['ideal_max'], workload['ideal_min'])
+    # AI GENERATED CODE END

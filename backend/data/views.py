@@ -858,7 +858,13 @@ def _inject_workload(data_list, resolved_id, project_id=None, shown_sprint=None)
             team_counts[resolver.resolve(row['assignee_email'].strip().lower()).lower()] += row['n']
         team_counts[me] = total_tasks
         # AI GENERATED CODE START
-        workload = team_workload(team_counts, days, alloc_tl, settings_tl, resolver, totals=allocation_totals())[0].get(me, {'percentile': None, 'status': 'Underutilised', 'effective_load': 0})
+        totals = allocation_totals()
+        workload = team_workload(team_counts, days, alloc_tl, settings_tl, resolver, totals=totals)[0].get(me)
+        if workload is None:
+            # No items in the sprint: the ideal range still comes from level x allocation (count doesn't matter).
+            ideal = team_workload({me: 1}, days, alloc_tl, settings_tl, resolver, totals=totals)[0][me]
+            workload = {'percentile': None, 'status': 'Underutilised', 'effective_load': 0,
+                        'capacity': ideal['capacity'], 'ideal_min': ideal['ideal_min'], 'ideal_max': ideal['ideal_max']}
         # AI GENERATED CODE END
         workload_status = workload['status']
             
