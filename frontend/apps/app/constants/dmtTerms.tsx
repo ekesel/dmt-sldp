@@ -6,15 +6,74 @@ export interface DMTTerm {
   description: React.ReactNode;
 }
 
+// AI GENERATED CODE START
+/** Props for one labelled block of a term: where it applies and how it is calculated there. */
+interface ScopeProps {
+  /** Where this applies, e.g. "Dashboard (project)" or "Metrics (developer)". */
+  label: string;
+  /** Explanation for that place. */
+  children: React.ReactNode;
+}
+
+/**
+ * One labelled section inside a term, so Dashboard (project-level) and Metrics (developer-level)
+ * rules read separately.
+ */
+const Scope = ({ label, children }: ScopeProps) => (
+  <div className="space-y-1">
+    <p className="font-semibold text-accent">{label}</p>
+    {children}
+  </div>
+);
+
+/** Props for a bullet list of rules. */
+interface RulesProps {
+  /** One rule per entry. */
+  items: React.ReactNode[];
+}
+
+/** Bullet list used for "what counts" rules inside a term. */
+const Rules = ({ items }: RulesProps) => (
+  <ul className="list-disc pl-4 space-y-1">
+    {items.map((item, i) => (
+      <li key={i}>{item}</li>
+    ))}
+  </ul>
+);
+
+const DASHBOARD = "Dashboard (project level)";
+const METRICS = "Metrics (developer level)";
+const DEFAULT_WINDOW =
+  "By default the card uses the last 5 completed sprints; picking sprints or a date range uses those instead.";
+const RESOLVED_BUG_RULES: React.ReactNode[] = [
+  <>A bug counts once it is moved to <strong>Done</strong>. &quot;Dev Approved&quot; or &quot;In Testing&quot; do not count yet.</>,
+  <>Not counted: bugs closed without a fix (Not a bug, Duplicate, Invalid, Won&apos;t fix, Closed).</>,
+  <>Jira: the bug must be resolved between the sprint&apos;s start and its close date.</>,
+  <>ClickUp: a bug already done before the sprint started is not counted again.</>,
+];
+
 export const dmtTerms: DMTTerm[] = [
   {
     id: "velocity",
     title: "Sprint Velocity",
     description: (
-      <div className="space-y-2">
-        <p><strong>Meaning:</strong> Shows how much work a team finishes in one sprint (for example, 2 weeks). It helps answer: <em>How fast is the team working?</em></p>
-        <p><strong>How it is calculated:</strong> Each task is given <strong>Story Points</strong> based on effort or difficulty. At the end of the sprint, only fully completed tasks are counted.</p>
-
+      <div className="space-y-3">
+        <p><strong>Meaning:</strong> How much work was finished in a sprint, measured in <strong>Story Points</strong>. It answers: <em>How fast is the work getting done?</em></p>
+        <Scope label={DASHBOARD}>
+          <p>Story points of the stories/tasks completed in each sprint, then averaged over the sprints. {DEFAULT_WINDOW}</p>
+          <Rules items={[
+            "Counted: top-level stories and tasks in status Done. Bugs, epics/features and sub-tasks are not counted.",
+            "ClickUp: items already done before the sprint started, and items moved to \"Closed\" (dropped), are not counted.",
+            "Some boards use their own done rule set by the PM (for example VEDA: Done + Dev Approved, Issues only).",
+          ]} />
+        </Scope>
+        <Scope label={METRICS}>
+          <p>Story points of the developer&apos;s own completed tasks and sub-tasks in the selected sprint (bugs not counted).</p>
+          <Rules items={[
+            "An item shared by several people gives each person only their own share of the points.",
+            "All Projects: sum of the latest sprint of every project the developer is allocated to.",
+          ]} />
+        </Scope>
       </div>
     )
   },
@@ -22,9 +81,17 @@ export const dmtTerms: DMTTerm[] = [
     id: "cycle_time",
     title: "Cycle Time",
     description: (
-      <div className="space-y-2">
-        <p><strong>Meaning:</strong> Shows how long it takes to complete a task after work has started. It answers: <em>Once we start a task, how quickly is it finished?</em></p>
-        <p><strong>How it is calculated:</strong> Finds the difference between the start date and the finish date for each completed task, then calculates the average.</p>
+      <div className="space-y-3">
+        <p><strong>Meaning:</strong> How long a task takes from the day work started to the day it was done. It answers: <em>Once we start a task, how quickly is it finished?</em></p>
+        <Scope label={DASHBOARD}>
+          <p>For every completed story/task: <strong>working days</strong> from start date to done date. Weekends and company holidays are not counted (Monday → Tuesday = 1 day, same day = 0).</p>
+          <Rules items={[
+            "Items without a start date are skipped.",
+            "Jira: the done date is Jira's resolution date, so moving a done issue again (for example on release day) does not stretch it.",
+            "Each sprint's average is weighted by how many items it completed. " + DEFAULT_WINDOW,
+            "Some boards count from the creation date instead (for example VEDA: created → closed in Azure DevOps).",
+          ]} />
+        </Scope>
       </div>
     )
   },
@@ -32,9 +99,15 @@ export const dmtTerms: DMTTerm[] = [
     id: "compliance",
     title: "DMT Compliance",
     description: (
-      <div className="space-y-2">
-        <p><strong>Meaning:</strong> Shows how well a person follows the company's process rules and standards (like filling ticket descriptions, linking code, updating status).</p>
-        <p><strong>How it is calculated:</strong> Count the total number of tasks assigned to the person and the number of tasks that meet all DMT compliance requirements. Divide the number of compliant tasks by the total number of tasks and multiply by 100 to get the compliance percentage.</p>
+      <div className="space-y-3">
+        <p><strong>Meaning:</strong> The share of work items that pass every DMT check (see <em>DMT Compliance Rules</em>).</p>
+        <Scope label={DASHBOARD}>
+          <p><strong>Compliance % = compliant items ÷ all items × 100</strong>, using the top-level stories and tasks of the sprints in any status (bugs not counted). The items of all sprints in the window are added together before dividing. {DEFAULT_WINDOW}</p>
+        </Scope>
+        <Scope label={METRICS}>
+          <p><strong>Compliance % = the developer&apos;s compliant items ÷ all their items × 100</strong> for the selected sprint, any status (bugs not counted).</p>
+          <Rules items={["All Projects: average of the rate in the latest sprint of each allocated project."]} />
+        </Scope>
       </div>
     )
   },
@@ -42,9 +115,15 @@ export const dmtTerms: DMTTerm[] = [
     id: "objective_ai",
     title: "Objective AI/Code AI Usage",
     description: (
-      <div className="space-y-2">
-        <p><strong>Meaning:</strong> A smart, automated system that directly reads the code written by the developer and automatically figures out how much of that code was actually written by AI (like ChatGPT or Copilot).</p>
-        <p><strong>How it is calculated:</strong> Code is scanned via PRDiffAnalyzer which identifies patterns to assign an AI percentage score for the new code submitted.</p>
+      <div className="space-y-3">
+        <p><strong>Meaning:</strong> How much of the submitted code was written with AI, measured automatically from the code itself (not self-reported).</p>
+        <p><strong>How a PR is scored:</strong> the code changes of each pull request are scanned and given an AI percentage. Only PRs whose changes were actually scanned and that added code are used.</p>
+        <Scope label={DASHBOARD}>
+          <p>Average AI % of the scanned PRs created during each sprint, then averaged over the sprints. {DEFAULT_WINDOW}</p>
+        </Scope>
+        <Scope label={METRICS}>
+          <p>Average AI % of the developer&apos;s scanned PRs created during the selected sprint. If none of their PRs were scanned, the AI % stored on their work items (from linked PRs) is used.</p>
+        </Scope>
       </div>
     )
   },
@@ -52,9 +131,13 @@ export const dmtTerms: DMTTerm[] = [
     id: "bugs_resolved",
     title: "Bugs Resolved",
     description: (
-      <div className="space-y-2">
-        <p><strong>Meaning:</strong> Indicates the exact number of defects the team has successfully fixed in recent sprints.</p>
-        <p><strong>How it is calculated:</strong> Counts all tickets labeled as "Bug" that were moved to "Done" in the last 5 sprints.</p>
+      <div className="space-y-3">
+        <p><strong>Meaning:</strong> How many bugs the team fixed.</p>
+        <Scope label={DASHBOARD}>
+          <p>Total resolved bugs of the sprints in the window (added up, not averaged). {DEFAULT_WINDOW}</p>
+          <Rules items={RESOLVED_BUG_RULES} />
+        </Scope>
+        <p>The developer&apos;s own count is explained under <em>Quality Gap / Bugs</em>.</p>
       </div>
     )
   },
@@ -63,8 +146,8 @@ export const dmtTerms: DMTTerm[] = [
     title: "Throughput",
     description: (
       <div className="space-y-2">
-        <p><strong>Meaning:</strong> Shows the total number of tasks or tickets the team completes in one sprint, no matter how big or small they are. It answers: <em>How many items did we finish?</em></p>
-        <p><strong>How it is calculated:</strong> Throughput = Count of all Work Items where status = Done</p>
+        <p><strong>Meaning:</strong> How many items were finished in a sprint, no matter how big or small. It answers: <em>How many items did we finish?</em></p>
+        <p><strong>How it is calculated:</strong> count of stories/tasks completed in the sprint (same items as Sprint Velocity, counted instead of adding their points). Resolved bugs are shown separately.</p>
       </div>
     )
   },
@@ -73,13 +156,11 @@ export const dmtTerms: DMTTerm[] = [
     title: "Item Volume",
     description: (
       <div className="space-y-2">
-        <p><strong>Meaning:</strong> Item Volume is simply the number of tasks (tickets) in a sprint. It doesn't care how big or hard the tasks are; it just counts them.</p>
-        <p><strong>How it's calculated:</strong></p>
-        <ul className="list-disc pl-4 space-y-1">
-          <li><strong>Total Volume:</strong> The total number of tasks you were supposed to do.</li>
-          <li><strong>Completed Volume:</strong> The number of tasks you actually finished (moved to "Done").</li>
-        </ul>
-
+        <p><strong>Meaning:</strong> The number of tasks in a sprint. It does not look at size, it only counts them.</p>
+        <Rules items={[
+          <><strong>Total Volume:</strong> all items planned in the sprint.</>,
+          <><strong>Completed Volume:</strong> the items moved to Done.</>,
+        ]} />
       </div>
     )
   },
@@ -88,8 +169,9 @@ export const dmtTerms: DMTTerm[] = [
     title: "Defect Density",
     description: (
       <div className="space-y-2">
-        <p><strong>Meaning:</strong> Checks quality by measuring how many bugs are found compared to the amount of work completed. It answers: <em>Are we maintaining quality while working fast?</em></p>
-        <p><strong>How it is calculated:</strong> Count the total number of defects (bugs) reported for the completed work and divide it by the total story points delivered. Multiply the result by 100 to express the value as a percentage.</p>
+        <p><strong>Meaning:</strong> Bugs found compared to the work delivered. It answers: <em>Are we keeping quality while working fast?</em></p>
+        <p><strong>How it is meant to be calculated:</strong> bugs found ÷ story points delivered × 100.</p>
+        <p><strong>Note:</strong> this value is not calculated yet, so it shows 0 in Sprint Comparison.</p>
       </div>
     )
   },
@@ -98,8 +180,8 @@ export const dmtTerms: DMTTerm[] = [
     title: "Delivery Forecast (Monte Carlo Simulation)",
     description: (
       <div className="space-y-2">
-        <p><strong>Meaning:</strong> Helps predict when the remaining tasks of a project will be completed. It answers: <em>When will this project be finished?</em></p>
-        <p><strong>How it is calculated:</strong> Uses Monte Carlo Simulation. It checks past Cycle Time and runs thousands of random simulations to find the most likely completion date.</p>
+        <p><strong>Meaning:</strong> Predicts when the remaining items will be finished. It answers: <em>When will this be done?</em></p>
+        <p><strong>How it is calculated:</strong> for each remaining item it picks a random duration (created → resolved, in calendar days) from the project&apos;s last 200 resolved items, adds them up, and repeats this 10,000 times. The dates shown are the 50%, 75%, 85% and 95% points of those runs (95% = very likely done by then).</p>
       </div>
     )
   },
@@ -108,8 +190,9 @@ export const dmtTerms: DMTTerm[] = [
     title: "PR Health (Code Review Speed)",
     description: (
       <div className="space-y-2">
-        <p><strong>Meaning:</strong> Measures how long it takes for code to get its first review after a developer submits it.</p>
-        <p><strong>How it is calculated:</strong> For each pull request, calculate the time between its creation and the first review. Add these times together and divide by the total number of pull requests to get the average review speed.</p>
+        <p><strong>Meaning:</strong> How long a pull request waits for its first review after it is opened.</p>
+        <p><strong>How it is meant to be calculated:</strong> for each PR, the hours from creation to the first review, averaged over the sprint&apos;s PRs.</p>
+        <p><strong>Note:</strong> review time is not calculated yet, so PR Review Speed shows 0 in Sprint Comparison.</p>
       </div>
     )
   },
@@ -117,9 +200,15 @@ export const dmtTerms: DMTTerm[] = [
     id: "ai_usage",
     title: "AI Usage",
     description: (
-      <div className="space-y-2">
-        <p><strong>Meaning:</strong> Represents the self-reported (or custom-tracked) percentage of AI assistance the developer used to complete their tasks.</p>
-        <p><strong>How it is calculated:</strong> Extracts values from work items and averages the percentages of all completed Work Items during the sprint.</p>
+      <div className="space-y-3">
+        <p><strong>Meaning:</strong> The AI assistance percentage that people report on their work items (self-reported, unlike Code AI Usage).</p>
+        <Scope label={DASHBOARD}>
+          <p>Average AI % of the sprint&apos;s stories/tasks that reported some AI use (items with 0% are left out), then averaged over the sprints.</p>
+        </Scope>
+        <Scope label={METRICS}>
+          <p>Average AI % of all the developer&apos;s items in the selected sprint (bugs not counted). Items with no AI value count as 0%.</p>
+          <Rules items={["All Projects: average of the latest sprint of each allocated project."]} />
+        </Scope>
       </div>
     )
   },
@@ -127,8 +216,15 @@ export const dmtTerms: DMTTerm[] = [
     id: "quality_gap",
     title: "Quality Gap / Bugs",
     description: (
-      <div className="space-y-2">
-        <p><strong>Meaning:</strong> Indicates the number of errors, defects, or quality issues found in the delivered work.</p>
+      <div className="space-y-3">
+        <p><strong>Meaning:</strong> The bugs the developer fixed in the selected sprint.</p>
+        <Scope label={METRICS}>
+          <p>Resolved bugs assigned to the developer in the selected sprint. In ClickUp, a bug shared with other assignees counts for each of them.</p>
+          <Rules items={[
+            ...RESOLVED_BUG_RULES,
+            "All Projects: sum of the latest sprint of each allocated project.",
+          ]} />
+        </Scope>
       </div>
     )
   },
@@ -136,8 +232,15 @@ export const dmtTerms: DMTTerm[] = [
     id: "relative_velocity",
     title: "Relative Velocity",
     description: (
-      <div className="space-y-2">
-        <p><strong>Meaning:</strong> Compares how much work a developer completed relative to the team's average.</p>
+      <div className="space-y-3">
+        <p><strong>Meaning:</strong> The developer&apos;s velocity next to the team average.</p>
+        <Scope label={METRICS}>
+          <Rules items={[
+            <><strong>You:</strong> your story points in the selected sprint (the same value as the Velocity card).</>,
+            <><strong>Team average:</strong> average story points of all active developers in the same sprint and project.</>,
+            "All Projects: your points summed over the latest sprint of each project, against the same sum averaged over all developers.",
+          ]} />
+        </Scope>
       </div>
     )
   },
@@ -145,14 +248,20 @@ export const dmtTerms: DMTTerm[] = [
     id: "workload",
     title: "Workload",
     description: (
-      <div className="space-y-2">
-        <p><strong>Meaning:</strong> How busy the developer is right now based on unfinished tasks.</p>
-        <p><strong>How it is calculated:</strong> The system counts the developer's unfinished tasks (To Do + In Progress) for current/latest sprint.</p>
-        <ul className="list-disc pl-4 space-y-1 mt-2">
-          <li>0 to 2 tasks = Underutilised</li>
-          <li>3 to 5 tasks = Balanced</li>
-          <li>6 or more tasks = Overloaded</li>
-        </ul>
+      <div className="space-y-3">
+        <p><strong>Meaning:</strong> How much work the developer has in the selected sprint compared to their ideal range.</p>
+        <Scope label={METRICS}>
+          <p>Uses the same numbers as the <em>Team Workload</em> card on the Dashboard for that one sprint.</p>
+          <Rules items={[
+            "Count = all items assigned in the sprint: Done + In Progress + To Do.",
+            "Also counted: unfinished Jira items carried over from an earlier sprint, and ClickUp items shared with co-assignees.",
+            "Not counted: epics, and items closed without work (Closed, Duplicate, Not a bug, Won't fix).",
+            "In Review, Testing, QA, Blocked and On Hold count as In Progress.",
+            "Ideal range = level × allocation on the project (for example Mid at 100% = 3–5 items). It is shown even when there are no items.",
+            "Above the range = Overloaded · below = Underutilised · inside = Balanced.",
+            "All Projects: the running sprint of every project, judged together.",
+          ]} />
+        </Scope>
       </div>
     )
   },
@@ -160,17 +269,19 @@ export const dmtTerms: DMTTerm[] = [
     id: "team_workload",
     title: "Team Workload",
     description: (
-      <div className="space-y-2">
-        <p><strong>Meaning:</strong> Shows whether each member&apos;s work in the selected sprints (last 5 completed sprints by default) is inside their ideal range.</p>
-        <p><strong>How it is calculated:</strong></p>
-        <ul className="list-disc pl-4 space-y-1 mt-2">
-          <li>Tasks = all items assigned in these sprints (done + in progress + to do)</li>
-          <li>Capacity per sprint = Level weight × Allocation % (Junior 0.7 · Mid 1.0 · Senior 1.3)</li>
-          <li>Ideal range per sprint = Min × capacity to Max × capacity, rounded up, then added over the sprints</li>
-          <li>Above the range = Overloaded · Below = Underutilised · Inside = Balanced</li>
-        </ul>
-        <p>Weights and Min/Max (default 3 and 6 tasks per sprint) come from Company Baseline. No allocation = counted at 100%.</p>
-        <p>Hover a status to see the member&apos;s tasks vs. ideal range and the allocation used; the warning icon shows allocation gaps.</p>
+      <div className="space-y-3">
+        <p><strong>Meaning:</strong> Shows whether each member&apos;s work in the selected sprints is inside their ideal range.</p>
+        <Scope label={DASHBOARD}>
+          <Rules items={[
+            "Sprints: the last 5 completed sprints by default, or the sprints/date range you pick.",
+            "Tasks = all items assigned in these sprints (Done + In Progress + To Do), counted the same way as Workload on the Metrics page.",
+            "Capacity per sprint = level weight × allocation % (Junior 0.7 · Mid 1.0 · Senior 1.3). Allocation below 10% counts as 10%.",
+            "Ideal range per sprint = Min × capacity up to Max × capacity minus 1 item, both rounded up, then added over the sprints. With the defaults (Min 3, Max 6) a Mid at 100% has 3–5 items per sprint.",
+            "Above the range = Overloaded · below = Underutilised · inside = Balanced.",
+          ]} />
+          <p>Level, allocation and settings are the ones in effect during each sprint. Weights and Min/Max come from Company Baseline. Never allocated to the project = counted at 100%. A month with no allocation after being on the project = the share left free by their other projects.</p>
+          <p>Hover a status to see the member&apos;s tasks vs. ideal range and the allocation used; the warning icon shows allocation gaps.</p>
+        </Scope>
       </div>
     )
   },
@@ -180,7 +291,7 @@ export const dmtTerms: DMTTerm[] = [
     description: (
       <div className="space-y-2">
         <p><strong>DMT</strong> stands for <strong>Done Means Tested</strong>.</p>
-        <p>It is a quality control framework ensuring a work item is only considered truly "Done" if it passes all required testing, documentation, and review standards.</p>
+        <p>A work item only counts as truly &quot;Done&quot; when it meets the DMT checks: clear acceptance criteria, unit testing done, a linked pull request and a reviewer&apos;s DMT sign-off.</p>
       </div>
     )
   },
@@ -189,16 +300,13 @@ export const dmtTerms: DMTTerm[] = [
     title: "DMT Compliance Rules",
     description: (
       <div className="space-y-2">
-        <p>A work item passes only if it meets all these checks:</p>
-        <ul className="list-decimal pl-4 space-y-1">
-          <li>Acceptance Criteria (AC) Quality</li>
-          <li>Unit Testing (completed)</li>
-          <li>Code Coverage (meets threshold)</li>
-          <li>Pull Request (PR) Link included</li>
-          <li>CI Evidence (successful build)</li>
-          <li>Peer Review + DMT Signoff</li>
-          <li>Exception Management (if applicable)</li>
-        </ul>
+        <p>Checks get stricter as an item moves forward:</p>
+        <Rules items={[
+          <><strong>Backlog:</strong> no checks. Sub-tasks are never checked; DMT is tracked on their parent item.</>,
+          <><strong>From To Do onwards:</strong> AC Quality must be filled in. On projects that do not allow AI, any AI use needs an approved AI Exception (and an AI Exception needs the AI use reported).</>,
+          <><strong>In Review / Testing / QA / Done:</strong> also Unit Testing must be Done, and stories and bugs need a linked pull request and the reviewer&apos;s DMT sign-off.</>,
+        ]} />
+        <p>An item passes only when every check for its stage passes.</p>
       </div>
     )
   },
@@ -207,8 +315,8 @@ export const dmtTerms: DMTTerm[] = [
     title: "Overall Health (Project Compliance Rate)",
     description: (
       <div className="space-y-2">
-        <p><strong>Meaning:</strong> The project's overall "passing grade". Shows the percentage of work items that successfully pass all DMT quality checks.</p>
-        <p><strong>How it is calculated:</strong> Count the total number of work items in the project and the number of work items that pass all DMT quality checks. Divide the compliant work items by the total work items and multiply by 100 to get the compliance percentage.</p>
+        <p><strong>Meaning:</strong> The project&apos;s overall &quot;passing grade&quot;: the share of work items that pass all DMT checks.</p>
+        <p><strong>How it is calculated:</strong> compliant items ÷ all items × 100 for the selected sprint (no sprint picked = each project&apos;s latest started sprint), counting top-level stories and tasks in any status (bugs, epics and sub-tasks not counted). Critical, Warnings and Compliant Items use the same items.</p>
       </div>
     )
   },
@@ -217,7 +325,8 @@ export const dmtTerms: DMTTerm[] = [
     title: "Critical / Blocking Violations",
     description: (
       <div className="space-y-2">
-        <p><strong>Meaning:</strong> Major rule failures. A task was moved to Done even though mandatory DMT requirements were still missing.</p>
+        <p><strong>Meaning:</strong> Failed DMT checks on items that are already <strong>Done</strong>, so the item was closed with requirements missing.</p>
+        <p><strong>How it is counted:</strong> one per failed check, so one item missing two checks adds 2.</p>
       </div>
     )
   },
@@ -226,7 +335,8 @@ export const dmtTerms: DMTTerm[] = [
     title: "Warnings / Non-blocking Flags",
     description: (
       <div className="space-y-2">
-        <p><strong>Meaning:</strong> Minor quality issues where the work item is still in progress, allowing the developer time to fix it.</p>
+        <p><strong>Meaning:</strong> Failed DMT checks on items still in <strong>To Do</strong> or <strong>In Progress</strong>, so there is still time to fix them.</p>
+        <p><strong>How it is counted:</strong> one per failed check.</p>
       </div>
     )
   },
@@ -235,7 +345,7 @@ export const dmtTerms: DMTTerm[] = [
     title: "Compliant Items",
     description: (
       <div className="space-y-2">
-        <p><strong>Meaning:</strong> Raw count of perfect tasks versus total tasks. Items with zero violations.</p>
+        <p><strong>Meaning:</strong> Items that pass every DMT check, shown against the total number of items (the same items as Overall Health).</p>
       </div>
     )
   },
@@ -244,7 +354,7 @@ export const dmtTerms: DMTTerm[] = [
     title: "Active Violations (Detailed Issue List)",
     description: (
       <div className="space-y-2">
-        <p><strong>Meaning:</strong> Tells managers exactly who created the issue, what rule was broken, and what must be fixed (e.g., missing AC, no unit tests).</p>
+        <p><strong>Meaning:</strong> The list of open failed checks: which item, who it is assigned to, which rule failed and what must be fixed (for example missing AC Quality, unit testing not done, no PR link, no DMT sign-off).</p>
       </div>
     )
   },
@@ -252,36 +362,20 @@ export const dmtTerms: DMTTerm[] = [
     id: "dmt_standards_benchmark",
     title: "DMT Standards (Benchmark)",
     description: (
-      <div className="space-y-4 text-sm">
-        <div>
-          <h4 className="font-bold text-accent">What it means</h4>
-          <p className="mt-1">
-            This answers: <em>“Is this developer following DMT rules better or worse than the rest of the team?”</em>
-            <br /><br />
-            Example Result:<br />
-            Developer = 12.5%<br />
-            Team Average = 19.9%<br />
-            <span className="italic">This means the developer is slightly below the team average.</span>
-          </p>
-        </div>
-
-        <div>
-          <p className="mb-2"><strong>How it is calculated:</strong></p>
-          <ul className="list-disc pl-4 space-y-2 mt-2">
-            <li>
-              <strong className="text-accent">Your Output (e.g., 12.5%):</strong> This is the developer's personal compliance rate.<br />
-              <span className="mt-1 block">Count the number of items assigned to the developer that meet all DMT compliance requirements. Divide this by the total number of items assigned to the developer and multiply by 100 to get the developer's compliance rate.</span>
-            </li>
-            <li>
-              <strong className="text-accent">Project Average (e.g., 19.9%):</strong> The system takes the compliance percentage of every developer and calculates the average.
-            </li>
-          </ul>
-        </div>
-
-
+      <div className="space-y-3 text-sm">
+        <p><strong>Meaning:</strong> Answers <em>&quot;Is this developer following DMT rules better or worse than the rest of the project?&quot;</em></p>
+        <Scope label={METRICS}>
+          <Rules items={[
+            <><strong>Your Output:</strong> the developer&apos;s compliance % for the selected sprint (same as the DMT Compliance card).</>,
+            <><strong>Project Average:</strong> the project&apos;s compliance % for the same sprint (compliant items ÷ all items).</>,
+            "All Projects: average of your rates, against the average rate of all developers.",
+          ]} />
+          <p>Example: You = 12.5%, Project Average = 19.9% means the developer is below the project.</p>
+        </Scope>
       </div>
     )
   },
+  // AI GENERATED CODE END
   {
     id: "leaderboard",
     title: "Leaderboard (Gamification)",
@@ -293,56 +387,58 @@ export const dmtTerms: DMTTerm[] = [
         </div>
 
         <div>
-          <p><strong>How it is calculated:</strong> All scores are calculated from sprints whose end date falls within the <strong>current calendar month</strong>. The past month section shows the same calculation for the previous calendar month.</p>
+          {/* AI GENERATED CODE START */}
+          <p><strong>How it is calculated:</strong> Scores use the developers&apos; sprint results (the same numbers as the Metrics page) from sprints whose end date falls in the <strong>current calendar month</strong>. The past month section does the same for the previous month. Each award shows the top 10.</p>
+          {/* AI GENERATED CODE END */}
         </div>
 
         <div>
           <h4 className="font-bold text-accent mb-2">Awards and Rules</h4>
+          {/* AI GENERATED CODE START */}
           <ul className="space-y-2.5 sm:space-y-3">
             <li id="velocity_king" className="bg-muted/30 p-2.5 sm:p-3 rounded-lg sm:rounded-xl transition-all duration-500 border border-border break-words">
               <strong className="text-accent">Velocity King</strong>
-              <p className="mt-1 text-primary">Awarded to the person with the highest total Story Points completed.</p>
-              <p><strong>How it is calculated:</strong> Add up all story points completed by each developer. The developer with the highest total completed story points is identified as the Velocity King.</p>
+              <p className="mt-1 text-primary">Most story points completed.</p>
+              <p><strong>How it is calculated:</strong> story points completed by each developer in those sprints, added up (see Sprint Velocity, Metrics).</p>
             </li>
             <li id="quality_champion" className="bg-muted/30 p-2.5 sm:p-3 rounded-lg sm:rounded-xl transition-all duration-500 border border-border break-words">
               <strong className="text-accent">Quality Champion</strong>
-              <p className="mt-1 text-primary">Awarded to the person with the highest compliance rate and best code quality.</p>
-              <p><strong>How it is calculated:</strong> Calculate the average DMT compliance rate for each developer over the selected period. The developer with the highest average compliance rate is awarded the Quality Champion title.</p>
+              <p className="mt-1 text-primary">Highest DMT compliance.</p>
+              <p><strong>How it is calculated:</strong> average of each developer&apos;s sprint compliance % (see DMT Compliance, Metrics). On a tie, the higher average code coverage wins.</p>
             </li>
             <li id="top_reviewer" className="bg-muted/30 p-2.5 sm:p-3 rounded-lg sm:rounded-xl transition-all duration-500 border border-border break-words">
               <strong className="text-accent">Top Reviewer</strong>
-              <p className="mt-1 text-primary">Awarded to the person who reviewed the most Pull Requests (PRs) and helped teammates the most.</p>
-              <p><strong>How it is calculated:</strong> Count the total number of pull requests reviewed by each developer during the selected period. The developer with the highest number of completed PR reviews is awarded the Top Reviewer title.</p>
+              <p className="mt-1 text-primary">Most pull requests reviewed.</p>
+              <p><strong>How it is calculated:</strong> number of PR reviews each developer gave during those sprints, added up. Only real reviews count (an approval or a change request).</p>
             </li>
             <li id="throughput_champion" className="bg-muted/30 p-2.5 sm:p-3 rounded-lg sm:rounded-xl transition-all duration-500 border border-border break-words">
               <strong className="text-accent">Throughput Champion</strong>
-              <p className="mt-1 text-primary">Awarded to the person who completed the most work items (tickets) regardless of size.</p>
-              <p><strong>How it is calculated:</strong> Count the total number of work items marked as completed by each developer during the selected period. The developer with the highest number of completed work items is awarded the Throughput Champion title.</p>
+              <p className="mt-1 text-primary">Most work items completed, regardless of size.</p>
+              <p><strong>How it is calculated:</strong> number of items each developer completed in those sprints, added up (bugs not counted).</p>
             </li>
             <li id="coverage_champion" className="bg-muted/30 p-2.5 sm:p-3 rounded-lg sm:rounded-xl transition-all duration-500 border border-border break-words">
               <strong className="text-accent">Coverage Champion</strong>
-              <p className="mt-1 text-primary">Awarded to the person with the highest average code coverage across their completed work items.</p>
-              <p><strong>How it is calculated:</strong> Calculate the code coverage percentage for each completed work item of every developer. Then calculate the average code coverage for each developer. The developer with the highest average code coverage is awarded the Coverage Champion title.</p>
+              <p className="mt-1 text-primary">Highest average code coverage.</p>
+              <p><strong>How it is calculated:</strong> average code coverage of each developer&apos;s items per sprint, then averaged over the sprints. Developers with no coverage data are left out.</p>
             </li>
             <li id="ai_specialist" className="bg-muted/30 p-2.5 sm:p-3 rounded-lg sm:rounded-xl transition-all duration-500 border border-border break-words">
               <strong className="text-accent">AI Specialist</strong>
-              <p className="mt-1 text-primary">Awarded to the person with the highest self-reported AI tool usage across their work items.</p>
-              <p><strong>How it is calculated:</strong> Calculate the AI usage percentage for each developer's completed work items and then determine their average AI usage percentage. The developer with the highest average AI usage is awarded the AI Specialist title.</p>
+              <p className="mt-1 text-primary">Highest self-reported AI usage.</p>
+              <p><strong>How it is calculated:</strong> average of each developer&apos;s sprint AI Usage % (see AI Usage, Metrics).</p>
             </li>
             <li id="objective_ai_master" className="bg-muted/30 p-2.5 sm:p-3 rounded-lg sm:rounded-xl transition-all duration-500 border border-border break-words">
               <strong className="text-accent">Objective AI Master</strong>
-              <p className="mt-1 text-primary">Awarded to the person with the highest PR-analyzed AI code contribution, measured automatically by scanning submitted code.</p>
-              <p><strong>How it is calculated:</strong> Analyze the code submitted in each developer's pull requests using AI-detection and code-analysis tools. Calculate the AI contribution percentage for each PR and then determine the developer's average AI contribution percentage across all analyzed PRs. The developer with the highest average AI contribution percentage is awarded the Objective AI Master title.</p>
+              <p className="mt-1 text-primary">Highest AI share in submitted code, measured automatically.</p>
+              <p><strong>How it is calculated:</strong> average of each developer&apos;s sprint Code AI % from their scanned pull requests (see Objective AI/Code AI Usage, Metrics).</p>
             </li>
             <li id="clean_coder" className="bg-muted/30 p-2.5 sm:p-3 rounded-lg sm:rounded-xl transition-all duration-500 border border-border break-words">
               <strong className="text-accent">Clean Coder</strong>
-              <p className="mt-1 text-primary">Awarded to the person with the fewest defects attributed to their work. Lower is better.</p>
-              <p><strong>How it is calculated:</strong> Count the total number of defects attributed to each developer's completed work during the selected period. The developer with the fewest attributed defects is awarded the Clean Coder title.</p>
+              <p className="mt-1 text-primary">Fewest bugs on their work. Lower is better.</p>
+              <p><strong>How it is calculated:</strong> the developer&apos;s Bugs count (see Quality Gap / Bugs) added up over those sprints, among developers who completed at least one item. The lowest total wins.</p>
             </li>
           </ul>
+          {/* AI GENERATED CODE END */}
         </div>
-
-        
       </div>
     )
   }
