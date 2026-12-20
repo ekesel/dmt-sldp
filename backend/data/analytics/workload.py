@@ -12,6 +12,9 @@ The team percentile of items / capacity is always returned as a rank. With use_p
 gates the status (above overload_percentile / at or below underutil_percentile) for teams of small_team_min+.
 """
 from bisect import bisect_left, bisect_right
+# AI GENERATED CODE START
+from collections import Counter
+# AI GENERATED CODE END
 from math import ceil
 
 DEFAULT_SETTINGS = {
@@ -81,21 +84,28 @@ def co_assigned(qs):
     )
 
 
-def with_carried_over(sprint_ids):
+def with_carried_over(sprint_ids, passed=None):
     """
     Q for the items of these sprints plus unfinished Jira issues that passed through one of them and were
     carried over to a later sprint (an issue is stored in its latest sprint only; Jira lists every sprint).
+    passed: dict filled with {carried item id: ids of these sprints it passed through}.
     """
     import re
     from django.db.models import Q
     from data.models import Sprint, WorkItem
 
     sprint_ids = list(sprint_ids)
-    jira = dict(
+    # AI GENERATED CODE START
+    jira_rows = list(
         Sprint.objects.filter(id__in=sprint_ids, external_id__startswith='jira_sprint_')
-        .values_list('external_id', 'source_config_id')
+        .values_list('id', 'external_id', 'source_config_id')
     )
-    window = {ext.rsplit('_', 1)[-1] for ext in jira}
+    jira = {ext: src for _, ext, src in jira_rows}
+    sprint_of = {}  # Jira sprint number -> window sprint ids
+    for sid, ext, _ in jira_rows:
+        sprint_of.setdefault(ext.rsplit('_', 1)[-1], []).append(sid)
+    window = set(sprint_of)
+    # AI GENERATED CODE END
     carried = []
     if window:
         # ponytail: scans open issues of these sources in Python (the sprint field id differs per Jira site);
@@ -117,6 +127,10 @@ def with_carried_over(sprint_ids):
                         ids.update(re.findall(r'id=(\d+)', v))
                 if ids & window:
                     carried.append(item_id)
+                    # AI GENERATED CODE START
+                    if passed is not None:
+                        passed[item_id] = {sid for n in ids & window for sid in sprint_of[n]}
+                    # AI GENERATED CODE END
                     break
     return Q(sprint_id__in=sprint_ids) | Q(id__in=carried)
 
@@ -301,8 +315,8 @@ def allocation_on(timeline, day):
 # AI GENERATED CODE START
 def allocation_for(timeline, key, day, earlier_only=False):
     """
-    key's share in `day`'s month: their latest published month on or before it, else (unless earlier_only)
-    their first month after (joined later); None if never allocated to the project.
+    key's share in `day`'s month: their latest published month on or before it; None before their first month
+    (joined later: counted like a gap by capacity_share) or if never allocated to the project.
     Left the project = later sheets were published without them and they never come back: None.
     A gap (missing from one month's published sheet, back later) = None for that month; earlier_only keeps
     the earlier share (membership).
@@ -321,10 +335,8 @@ def allocation_for(timeline, key, day, earlier_only=False):
     # earlier share. earlier_only (membership) still keeps them as members.
     if share and not earlier_only and not (_as_of(timeline, month) or {}).get(key):
         return None
+    return share
     # AI GENERATED CODE END
-    if share or earlier_only:
-        return share
-    return own[0][1]
 
 
 def member_allocations(keys, day, timelines=None):
@@ -356,11 +368,13 @@ def member_allocations(keys, day, timelines=None):
     return out
 
 
-def allocation_gaps(parts):
+def allocation_gaps(parts, worked=None):
     """
     parts: [(project_id, project name, keys, days, allocation_timeline)].
     {key: [{'project_id', 'project', 'month': 'YYYY-MM'}]}: months of the viewed sprints whose sheet is published
     for that project but has no share for the person (0% or not listed).
+    worked: {project_id: {key: days of the sprints they have items in}}. A month before the person's first share
+    on the project (not joined yet) is flagged only when they have items in it; without worked, never.
     """
     out = {}
     for pid, name, keys, days, tl in parts:
@@ -371,9 +385,13 @@ def allocation_gaps(parts):
                 continue  # month not published: reported as an unpublished sheet instead
             for k in keys:
                 # AI GENERATED CODE START
-                # Joined later (no share before this month, one after): the capacity uses their first month, no gap.
+                # Not joined yet: no capacity counted there unless they have items, so flag only months with items.
                 joined_later = not any(mp.get(k) for m, mp in tl if m < month) and any(mp.get(k) for m, mp in tl if m > month)
-                if not sheet.get(k) and not joined_later:
+                if joined_later:
+                    k_days = ((worked or {}).get(pid) or {}).get(k, ())
+                    if not any((d.year, d.month) == month for d in k_days):
+                        continue
+                if not sheet.get(k):
                     # AI GENERATED CODE END
                     out.setdefault(k, []).append({'project_id': pid, 'project': name, 'month': f'{month[0]}-{month[1]:02d}'})
     return out
@@ -453,14 +471,15 @@ def allocation_totals():
 
 
 def _in_gap(timeline, key, month):
-    """key was on the project before `month` and is back after it, but has no share in `month` itself."""
-    return any(m < month and mp.get(key) for m, mp in timeline) and any(m > month and mp.get(key) for m, mp in timeline)
+    """key has a share on the project after `month` (in a gap, or not joined yet) but none in `month` itself."""
+    return any(m > month and mp.get(key) for m, mp in timeline)
 
 
 def capacity_share(timeline, key, day, totals=None):
     """
-    Share the capacity uses on `day`: the allocation; not allocated = 100%. Except a month the person was on
-    the project before but has no share in (gap / left) while totals (every project's timeline) are given:
+    Share the capacity uses on `day`: the allocation; never allocated = 100%. Except a month the person has no
+    share in on a project they are allocated to in another month (gap / left / not joined yet) while totals
+    (every project's timeline) are given:
     100% - what their other projects take that month, split equally with their other projects in a gap then;
     floored by the caller's min_allocation.
     """
@@ -468,7 +487,7 @@ def capacity_share(timeline, key, day, totals=None):
     if share:
         return share
     month = (day.year, day.month)
-    if totals is None or not any(m < month and mp.get(key) for m, mp in timeline):
+    if totals is None or not any(mp.get(key) for _, mp in timeline):
         return 1.0
     taken, gaps, own = 0.0, 1, False
     for tl in totals:
@@ -499,16 +518,43 @@ def average_allocation(timeline, key, days, settings_tl=None, totals=None):
     return round(sum(shares) / len(shares) * 100) if shares else None
 
 
-def member_capacity(keys, days, settings_tl, levels, alloc_tl=None, totals=None):
+# AI GENERATED CODE START
+def capacity_days(per_day, key, alloc_tl=None, worked=None):
+    """
+    The (day, settings) sprints that add capacity for `key`. worked: {key: days of the sprints they have items
+    in, one entry per sprint (a Counter or list: two sprints on one day = that day twice)}. Given, a sprint of
+    someone allocated to the project in other months but not in that sprint's month (not joined yet / gap /
+    left) counts only if they have items in it. Nothing left = every sprint, as before.
+    """
+    if worked is None or not alloc_tl or not any(mp.get(key) for _, mp in alloc_tl):
+        return per_day
+    left = Counter(worked.get(key, ()))
+    out = []
+    for day, s in per_day:
+        if not s['use_allocation'] or allocation_for(alloc_tl, key, day):
+            out.append((day, s))
+        elif left[day] > 0:  # one sprint with items per entry, so same-day sprints aren't both counted
+            left[day] -= 1
+            out.append((day, s))
+    return out or per_day
+
+
+# AI GENERATED CODE END
+def member_capacity(keys, days, settings_tl, levels, alloc_tl=None, totals=None, worked=None, counted=None):
     """
     {key: (capacity, ideal_low, ideal_high)} summed over the sprints, one judging `day` each: every sprint
     uses the level, weights, limits and allocation in effect on its day. alloc_tl None = allocation not used.
+    worked: {key: days of the sprints they have items in}, see capacity_days.
+    counted: dict filled with {key: number of sprints that added capacity}.
     """
     per_day = [(day, get_workload_settings(day, settings_tl)) for day in days]
     out = {}
     for k in keys:
         cap = low = high = 0.0
-        for day, s in per_day:
+        # AI GENERATED CODE START
+        k_days = capacity_days(per_day, k, alloc_tl, worked)
+        for day, s in k_days:
+            # AI GENERATED CODE END
             alloc = 1.0
             if alloc_tl is not None and s['use_allocation']:
                 # AI GENERATED CODE START
@@ -522,6 +568,10 @@ def member_capacity(keys, days, settings_tl, levels, alloc_tl=None, totals=None)
             low += ceil(round(s['per_sprint_limits']['under'] * c, 6))
             high += ceil(round(s['per_sprint_limits']['over'] * c, 6))
         out[k] = (cap, low, high)
+        # AI GENERATED CODE START
+        if counted is not None:  # sprints behind this capacity, for the per-sprint figure
+            counted[k] = len(k_days)
+        # AI GENERATED CODE END
     return out
 
 
@@ -529,12 +579,19 @@ def member_capacity(keys, days, settings_tl, levels, alloc_tl=None, totals=None)
 def capacity_parts(parts, settings_tl, today):
     """
     All Projects parts [(keys, days, alloc_tl)] as the capacity uses them: a project someone was never allocated
-    to (today) adds no capacity when another project has them allocated (its items still count).
-    Allocated nowhere = every project at 100%. Allocation off today = parts unchanged.
+    to (today) adds no capacity when another project has them allocated (its items still count); left it = the
+    same. Joining it later (a share in a month after today) keeps it: capacity_share counts what their other
+    projects leave free. Allocated nowhere = every project at 100%. Allocation off today = parts unchanged.
     """
     if not get_workload_settings(today, settings_tl)['use_allocation']:
         return parts
-    allocated = [{k for k in keys if allocation_for(tl or [], k, today)} for keys, _, tl in parts]
+    # AI GENERATED CODE START
+    this_month = (today.year, today.month)
+    allocated = [
+        {k for k in keys if allocation_for(tl or [], k, today) or any(m > this_month and mp.get(k) for m, mp in tl or [])}
+        for keys, _, tl in parts
+    ]
+    # AI GENERATED CODE END
     anywhere = set().union(*allocated)
     return [
         ([k for k in keys if k in known or k not in anywhere], part_days, tl)
@@ -543,13 +600,16 @@ def capacity_parts(parts, settings_tl, today):
 
 
 # AI GENERATED CODE END
-def team_workload(counts, days, alloc_tl=None, settings_tl=None, resolver=None, parts=None, totals=None):
+def team_workload(counts, days, alloc_tl=None, settings_tl=None, resolver=None, parts=None, totals=None, worked=None,
+                  part_worked=None):
     """
     Classify a team over sprints judged on `days` (empty = today).
     parts: [(keys, days, alloc_tl), ...] for a team spread over several projects (All Projects): each member's
     capacity is summed over the projects they have items in, each with that project's sprints and allocation;
     `days` / `alloc_tl` are then unused.
     settings_tl / resolver: pass them when calling repeatedly to avoid reloading per call.
+    worked: {key: days of the sprints they have items in}, project view only (see member_capacity).
+    part_worked: All Projects, the same per part ([{key: days}], aligned with parts).
     Returns ({key: classify_workload result}, {key: level today}).
     """
     from django.utils import timezone
@@ -566,16 +626,22 @@ def team_workload(counts, days, alloc_tl=None, settings_tl=None, resolver=None, 
         # AI GENERATED CODE END
     levels = level_timelines(counts, resolver)
     capacity = {}
-    for keys, part_days, part_alloc in parts:
+    # AI GENERATED CODE START
+    counted = {} if worked is not None else None  # project view: sprints each person is judged on
+    for i, (keys, part_days, part_alloc) in enumerate(parts):
         part_keys = [k for k in keys if counts.get(k, 0) > 0]
-        for k, (cap, low, high) in member_capacity(part_keys, list(part_days) or [today], settings_tl, levels, part_alloc, totals).items():
+        k_worked = part_worked[i] if part_worked is not None else worked
+        for k, (cap, low, high) in member_capacity(part_keys, list(part_days) or [today], settings_tl, levels, part_alloc, totals, k_worked, counted).items():
+            # AI GENERATED CODE END
             prev = capacity.get(k, (0.0, 0.0, 0.0))
             capacity[k] = (prev[0] + cap, prev[1] + low, prev[2] + high)
     missing = [k for k in active if k not in capacity]
     if missing:  # items outside every part: judge them on today at 100%
         capacity.update(member_capacity(missing, [today], settings_tl, levels))
     sprint_count = max((len(part_days) for _, part_days, _ in parts), default=0) or 1
-    result = classify_workload(counts, capacity, sprint_count, get_workload_settings(today, settings_tl))
+    # AI GENERATED CODE START
+    result = classify_workload(counts, capacity, sprint_count, get_workload_settings(today, settings_tl), counted)
+    # AI GENERATED CODE END
     return result, {k: level_on(t, today) for k, t in levels.items()}
 
 
@@ -598,11 +664,12 @@ def level_ranges(settings):
     }
 
 
-def classify_workload(counts, capacity, sprint_count, settings):
+def classify_workload(counts, capacity, sprint_count, settings, sprints_of=None):
     """
     counts: {key: item_count}; capacity: {key: (capacity, ideal_low, ideal_high)} from member_capacity;
     settings: the current settings (percentile gate only).
-    Returns {key: {'percentile', 'status', 'effective_load', 'capacity', 'ideal_min', 'ideal_max'}}
+    sprints_of: {key: sprints their capacity covers} where it differs per person (else sprint_count for all).
+    Returns {key: {'percentile', 'status', 'effective_load', 'capacity', 'ideal_min', 'ideal_max', 'sprints'}}
     for keys with at least one item; 'capacity' is per sprint.
     """
     sprints = max(sprint_count, 1)
@@ -626,10 +693,14 @@ def classify_workload(counts, capacity, sprint_count, settings):
             status = 'Underutilised'
         else:
             status = 'Balanced'
+        # AI GENERATED CODE START
+        k_sprints = max((sprints_of or {}).get(k) or sprints, 1)
         result[k] = {
             'percentile': round(pct, 2), 'status': status, 'effective_load': round(load, 2),
-            'capacity': round(cap / sprints, 2), 'ideal_min': ideal_min, 'ideal_max': ideal_max,
+            'capacity': round(cap / k_sprints, 2), 'ideal_min': ideal_min, 'ideal_max': ideal_max,
+            'sprints': k_sprints,
         }
+        # AI GENERATED CODE END
     return result
 
 
@@ -699,14 +770,28 @@ def workload_warnings(project_id=None, sprint_ids=None):
         windows = window_sprints(project_id, sprint_ids, settings['sprint_window'])
         names_of = dict(Project.objects.filter(id__in=windows).values_list('id', 'name'))
         gap_parts = []
+        # AI GENERATED CODE START
+        worked = {}  # {project id: {email: days of sprints with items}}
+        # AI GENERATED CODE END
         for pid, rows in windows.items():
+            # AI GENERATED CODE START
+            day_of = dict(rows)
+            passed = {}  # carried-over items count in the viewed sprints they passed through, as on the card
             users = (
-                WorkItem.objects.filter(sprint_id__in=[sid for sid, _ in rows], resolved_assignee__is_active=True)
-                .values_list('resolved_assignee__email', flat=True).distinct()
+                WorkItem.objects.filter(with_carried_over(list(day_of), passed), resolved_assignee__is_active=True)
+                .values_list('resolved_assignee__email', 'sprint_id', 'id').distinct()
             )
-            keys = [e.lower() for e in users if e]
+            pid_worked = worked.setdefault(pid, {})
+            for email, sid, item_id in users:
+                if email:
+                    sids = [sid] if sid in day_of else passed.get(item_id, ())
+                    pid_worked.setdefault(email.lower(), set()).update(day_of[x] for x in sids)
+            keys = list(pid_worked)
+            # AI GENERATED CODE END
             gap_parts.append((pid, names_of.get(pid, str(pid)), keys, [d for _, d in rows], allocation_timeline(pid)))
-        gaps = allocation_gaps(gap_parts)
+        # AI GENERATED CODE START
+        gaps = allocation_gaps(gap_parts, worked)
+        # AI GENERATED CODE END
         people = []
         if gaps:
             from django.db.models.functions import Lower
