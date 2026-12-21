@@ -108,16 +108,20 @@ function makeParamsPromise(id: string): Promise<MockParams> {
   return promise;
 }
 
-function getWorkloadKpiCard(): HTMLElement {
-  const heading = screen.getAllByText("Workload")[0];
+function getKpiCard(title: string): HTMLElement {
+  const heading = screen.getAllByRole("heading", { name: title })[0];
   let current: HTMLElement | null = heading.parentElement;
   while (current && !current.className.includes("bg-card")) {
     current = current.parentElement;
   }
   if (!current) {
-    throw new Error("Could not find Workload KPI card container");
+    throw new Error(`Could not find ${title} KPI card container`);
   }
   return current;
+}
+
+function getWorkloadKpiCard(): HTMLElement {
+  return getKpiCard("Workload");
 }
 
 const mockDeveloper: Developer = {
@@ -537,5 +541,84 @@ describe("DeveloperDetailsPage Workload KPI card", () => {
       expect(within(card).getByText("4")).toBeInTheDocument();
       expect(within(card).getByText("Balanced")).toBeInTheDocument();
     });
+  });
+
+  it("uses the page-load loader design during initial fetch and project/sprint updates", async () => {
+    let resolveInitialMetrics!: (value: MockMetricRow[]) => void;
+    let resolveReloadMetrics!: (value: MockMetricRow[]) => void;
+
+    vi.mocked(developers.getMetrics).mockImplementation(
+      (_id: string, projectId?: string) => {
+        if (!projectId) {
+          return new Promise<MockMetricRow[]>((resolve) => {
+            resolveInitialMetrics = resolve;
+          });
+        }
+        return new Promise<MockMetricRow[]>((resolve) => {
+          resolveReloadMetrics = resolve;
+        });
+      },
+    );
+
+    render(<DeveloperDetailsPage params={makeParamsPromise("dev@example.com")} />);
+
+    // Even after developers.list() resolves immediately, initial load keeps the
+    // page-load loader visible until metrics resolve.
+    await waitFor(() => {
+      expect(developers.list).toHaveBeenCalled();
+    });
+    expect(screen.getByText("Loading developer performance data...")).toBeInTheDocument();
+    expect(screen.queryByText("Updating developer performance data...")).not.toBeInTheDocument();
+
+    resolveInitialMetrics(allProjectsMetrics);
+    await waitFor(() => {
+      expect(screen.getByText("Dev One")).toBeInTheDocument();
+    });
+
+    // Switch project and verify the reload overlay uses the same loader design
+    fireEvent.click(screen.getByRole("button", { name: /All Projects Combined/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Project Alpha/i }));
+
+    await waitFor(() => {
+      const status = screen.getByRole("status");
+      expect(status).toHaveClass("bg-background");
+      expect(status).not.toHaveClass("backdrop-blur-sm");
+      expect(within(status).getByText("Loading developer performance data...")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Updating developer performance data...")).not.toBeInTheDocument();
+
+    resolveReloadMetrics([{ ...sprint2Row, is_selected: true }]);
+    await waitFor(() => {
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    });
+  });
+
+  it("applies Dashboard KPI card styling for headings, below text, percentage spacing, and hover highlight", async () => {
+    render(<DeveloperDetailsPage params={makeParamsPromise("dev@example.com")} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Dev One")).toBeInTheDocument();
+    });
+
+    const workloadCard = getKpiCard("Workload");
+    expect(workloadCard).toHaveClass("border-2", "border-primary", "hover:ring-2", "hover:ring-inset", "hover:ring-primary");
+
+    const heading = within(workloadCard).getByRole("heading", { name: "Workload" });
+    expect(heading).toHaveClass("text-primary", "font-bold", "uppercase", "text-xs", "sm:text-[0.8125rem]");
+    expect(heading).not.toHaveClass("sm:text-sm", "md:text-base");
+
+    const belowText = within(workloadCard).getByText("Items across active sprints");
+    expect(belowText).toHaveClass("text-primary", "font-medium", "text-xs");
+    expect(belowText).not.toHaveClass("uppercase");
+
+    const aiCard = getKpiCard("AI Usage");
+    const aiValue = within(aiCard).getByText("45%");
+    expect(aiValue.tagName).toBe("P");
+    expect(aiValue.querySelector("span")).toBeNull();
+
+    const complianceCard = getKpiCard("Compliance");
+    const complianceValue = within(complianceCard).getByText("92%");
+    expect(complianceValue.tagName).toBe("P");
+    expect(complianceValue.querySelector("span")).toBeNull();
   });
 });

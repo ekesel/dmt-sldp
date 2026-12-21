@@ -137,17 +137,9 @@ export default function DeveloperDetailsPage({
     const fetchData = async () => {
       setLoading(true);
       try {
-        // Fetch dev list to find this specific developer's meta (like project list)
-        const devList = await developers.list();
-        const currentDev = devList.find(
-          (d) => d.id === decodeURIComponent(developerEmail),
-        );
-        if (!isCurrent) return;
-        setDeveloper(currentDev || null);
-
-        // Fetch metrics (limit 10 for trends) & comparison
         const normalizedProjectId = selectedProjectId === "all" ? null : selectedProjectId;
-        const [metricsData, comparisonData] = await Promise.all([
+        const [devListResult, metricsResult, comparisonResult] = await Promise.allSettled([
+          developers.list(),
           developers.getMetrics(
             developerEmail,
             normalizedProjectId,
@@ -161,8 +153,29 @@ export default function DeveloperDetailsPage({
         ]);
 
         if (!isCurrent) return;
-        setMetrics(metricsData || []);
-        setComparison(comparisonData);
+
+        // Apply developer, metrics, and comparison together so initial load never
+        // switches to the loaded-shell overlay while KPI metrics are still empty.
+        if (devListResult.status === "fulfilled") {
+          const currentDev = devListResult.value.find(
+            (d) => d.id === decodeURIComponent(developerEmail),
+          );
+          setDeveloper(currentDev || null);
+        } else {
+          console.error("Failed to fetch developer list", devListResult.reason);
+        }
+
+        if (metricsResult.status === "fulfilled") {
+          setMetrics(metricsResult.value || []);
+        } else {
+          console.error("Failed to fetch developer metrics", metricsResult.reason);
+        }
+
+        if (comparisonResult.status === "fulfilled") {
+          setComparison(comparisonResult.value);
+        } else {
+          console.error("Failed to fetch developer comparison", comparisonResult.reason);
+        }
       } catch (error) {
         if (isCurrent) {
           console.error("Failed to fetch developer details", error);
@@ -183,13 +196,12 @@ export default function DeveloperDetailsPage({
 
   if (loading && !developer) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="w-12 h-12 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
-          <p className="text-muted-foreground font-medium animate-pulse">
-            Loading developer performance data...
-          </p>
-        </div>
+      <div
+        className="min-h-screen bg-background flex items-center justify-center"
+        role="status"
+        aria-live="polite"
+      >
+        <DeveloperMetricsLoader />
       </div>
     );
   }
@@ -209,10 +221,13 @@ export default function DeveloperDetailsPage({
   return (
     <div className="relative min-h-full bg-background p-2.5 sm:p-6 lg:p-8 pb-16 sm:pb-20 selection:bg-primary/30 overflow-x-hidden w-full" aria-busy={loading}>
       {loading && developer && (
-        <div className="absolute inset-0 z-40 flex items-start justify-center bg-background/70 pt-24 backdrop-blur-sm" role="status" aria-live="polite">
-          <div className="flex items-center gap-3 rounded-xl border border-border bg-card px-5 py-3 shadow-lg">
-            <div className="h-6 w-6 animate-spin rounded-full border-4 border-primary/20 border-t-primary" />
-            <span className="text-sm font-medium text-muted-foreground">Updating developer performance data...</span>
+        <div
+          className="absolute inset-0 z-40 bg-background"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="sticky top-0 flex h-full max-h-screen w-full items-center justify-center">
+            <DeveloperMetricsLoader />
           </div>
         </div>
       )}
@@ -381,182 +396,98 @@ export default function DeveloperDetailsPage({
 
         {/* KPI Cards */}
         <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 lg:gap-6 xl:grid-cols-5">
-          <Card className="p-3.5 sm:p-5 lg:p-6 bg-card border-border hover:border-primary/10 transition-all duration-500 group relative flex h-full min-w-0 flex-col overflow-hidden rounded-xl sm:rounded-2xl">
-            <div className="pointer-events-none absolute -right-4 -top-4 z-0 text-primary/5 transition-colors group-hover:text-primary/5">
-              <TrendingUp size={120} strokeWidth={3} />
-            </div>
-            <div className="relative z-10 mb-3 flex items-start justify-between gap-2 sm:mb-4">
-              <div className="flex min-w-0 items-start gap-2 text-primary">
-                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-primary/10 flex items-center justify-center border border-primary/20 shrink-0">
-                  <TrendingUp size={16} className="sm:w-5 sm:h-5" />
-                </div>
-                <span className="min-w-0 break-words text-xs font-black uppercase leading-tight tracking-wide text-muted-foreground">
-                  Velocity
-                </span>
-              </div>
-              <button
-                onClick={(e) => { e.stopPropagation(); handleHelpClick('velocity'); }}
-                className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
-                title="Learn more about this metric"
-              >
-                <HelpCircle size={15} />
-              </button>
-            </div>
-            <div className="relative z-10">
-              <div className="break-words text-2xl font-black leading-none sm:text-3xl">
-                {latestMetrics.story_points_completed || 0}
-              </div>
-              <p className="mt-2 break-words text-xs font-semibold uppercase leading-snug tracking-wide text-muted-foreground">
-                {selectedProjectId === "all"
-                  ? "Points across active sprints"
-                  : `Points in ${comparison?.sprint_name || "latest sprint"}`}
-              </p>
-            </div>
-          </Card>
+          <DeveloperKpiCard
+            label="Velocity"
+            value={latestMetrics.story_points_completed || 0}
+            description={
+              selectedProjectId === "all"
+                ? "Points across active sprints"
+                : `Points in ${comparison?.sprint_name || "latest sprint"}`
+            }
+            icon={<TrendingUp size={16} className="sm:w-5 sm:h-5" />}
+            watermarkIcon={<TrendingUp size={120} strokeWidth={3} />}
+            iconContainerClassName="bg-primary/10 text-primary border-primary/20"
+            watermarkClassName="text-primary/5 group-hover:text-primary/5"
+            helpId="velocity"
+            onHelpClick={handleHelpClick}
+          />
 
-          <Card className="p-3.5 sm:p-5 lg:p-6 bg-card border-border hover:border-blue-400/10 transition-all duration-500 group relative flex h-full min-w-0 flex-col overflow-hidden rounded-xl sm:rounded-2xl">
-            <div className="pointer-events-none absolute -right-4 -top-4 z-0 text-blue-400/5 transition-colors group-hover:text-blue-400/5">
-              <Sparkles size={120} strokeWidth={3} />
-            </div>
-            <div className="relative z-10 mb-3 flex items-start justify-between gap-2 sm:mb-4">
-              <div className="flex min-w-0 items-start gap-2 text-blue-400">
-                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-blue-400/10 flex items-center justify-center border border-blue-400/20 shrink-0">
-                  <Sparkles size={16} className="sm:w-5 sm:h-5" />
-                </div>
-                <span className="min-w-0 break-words text-xs font-black uppercase leading-tight tracking-wide text-muted-foreground">
-                  AI Usage
-                </span>
-              </div>
-              <button
-                onClick={(e) => { e.stopPropagation(); handleHelpClick('ai_usage'); }}
-                className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
-                title="Learn more about this metric"
-              >
-                <HelpCircle size={15} />
-              </button>
-            </div>
-            <div className="relative z-10">
-              <div className="break-words text-2xl font-black leading-none sm:text-3xl">
-                {latestMetrics.ai_usage_percent?.toFixed(0) || 0}
-                <span className="text-lg sm:text-xl text-blue-500/50 -ml-1">%</span>
-              </div>
-              <p className="mt-2 break-words text-xs font-semibold uppercase leading-snug tracking-wide text-muted-foreground">
-                {selectedProjectId === "all"
-                  ? "Average across active sprints"
-                  : `Average in ${comparison?.sprint_name || "latest sprint"}`}
-              </p>
-            </div>
-          </Card>
+          <DeveloperKpiCard
+            label="AI Usage"
+            value={`${latestMetrics.ai_usage_percent?.toFixed(0) || 0}%`}
+            description={
+              selectedProjectId === "all"
+                ? "Average across active sprints"
+                : `Average in ${comparison?.sprint_name || "latest sprint"}`
+            }
+            icon={<Sparkles size={16} className="sm:w-5 sm:h-5" />}
+            watermarkIcon={<Sparkles size={120} strokeWidth={3} />}
+            iconContainerClassName="bg-blue-400/10 text-blue-400 border-blue-400/20"
+            watermarkClassName="text-blue-400/5 group-hover:text-blue-400/5"
+            helpId="ai_usage"
+            onHelpClick={handleHelpClick}
+          />
 
-          <Card className="p-3.5 sm:p-5 lg:p-6 bg-card border-border hover:border-warning/10 transition-all duration-500 group relative flex h-full min-w-0 flex-col overflow-hidden rounded-xl sm:rounded-2xl">
-            <div className="pointer-events-none absolute -right-4 -top-4 z-0 text-warning/5 transition-colors group-hover:text-warning/5">
-              <ShieldCheck size={120} strokeWidth={3} />
-            </div>
-            <div className="relative z-10 mb-3 flex items-start justify-between gap-2 sm:mb-4">
-              <div className="flex min-w-0 items-start gap-2 text-warning">
-                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-warning/10 flex items-center justify-center border border-warning/20 shrink-0">
-                  <CheckCircle2 size={16} className="sm:w-5 sm:h-5" />
-                </div>
-                <span className="min-w-0 break-words text-xs font-black uppercase leading-tight tracking-wide text-muted-foreground">
-                  Compliance
-                </span>
-              </div>
-              <button
-                onClick={(e) => { e.stopPropagation(); handleHelpClick('compliance'); }}
-                className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
-                title="Learn more about this metric"
-              >
-                <HelpCircle size={15} />
-              </button>
-            </div>
-            <div className="relative z-10">
-              <div className="break-words text-2xl font-black leading-none sm:text-3xl">
-                {latestMetrics.dmt_compliance_rate?.toFixed(0) || 0}
-                <span className="text-lg sm:text-xl text-warning/50 -ml-1">%</span>
-              </div>
-              <p className="mt-2 break-words text-xs font-semibold uppercase leading-snug tracking-wide text-muted-foreground">
-                Standard adherence score
-              </p>
-            </div>
-          </Card>
+          <DeveloperKpiCard
+            label="Compliance"
+            value={`${latestMetrics.dmt_compliance_rate?.toFixed(0) || 0}%`}
+            description="Standard adherence score"
+            icon={<CheckCircle2 size={16} className="sm:w-5 sm:h-5" />}
+            watermarkIcon={<ShieldCheck size={120} strokeWidth={3} />}
+            iconContainerClassName="bg-warning/10 text-warning border-warning/20"
+            watermarkClassName="text-warning/5 group-hover:text-warning/5"
+            helpId="compliance"
+            onHelpClick={handleHelpClick}
+          />
 
-          <Card className="p-3.5 sm:p-5 lg:p-6 bg-card border-border hover:border-destructive/10 transition-all duration-500 group relative flex h-full min-w-0 flex-col overflow-hidden rounded-xl sm:rounded-2xl">
-            <div className="pointer-events-none absolute -right-4 -top-4 z-0 text-destructive/5 transition-colors group-hover:text-destructive/5">
-              <AlertCircle size={120} strokeWidth={3} />
-            </div>
-            <div className="relative z-10 mb-3 flex items-start justify-between gap-2 sm:mb-4">
-              <div className="flex min-w-0 items-start gap-2 text-destructive">
-                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-destructive/10 flex items-center justify-center border border-destructive/20 shrink-0">
-                  <AlertCircle size={16} className="sm:w-5 sm:h-5" />
-                </div>
-                <span className="min-w-0 break-words text-xs font-black uppercase leading-tight tracking-wide text-muted-foreground">
-                  Bugs
-                </span>
-              </div>
-              <button
-                onClick={(e) => { e.stopPropagation(); handleHelpClick('quality_gap'); }}
-                className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
-                title="Learn more about this metric"
-              >
-                <HelpCircle size={15} />
-              </button>
-            </div>
-            <div className="relative z-10">
-              <div className="break-words text-2xl font-black leading-none sm:text-3xl">
-                {latestMetrics.defects_attributed || 0}
-              </div>
-              <p className="mt-2 break-words text-xs font-semibold uppercase leading-snug tracking-wide text-muted-foreground">
-                {selectedProjectId === "all"
-                  ? "Bugs across active sprints"
-                  : `Bugs in ${comparison?.sprint_name || "current sprint"}`}
-              </p>
-            </div>
-          </Card>
+          <DeveloperKpiCard
+            label="Bugs"
+            value={latestMetrics.defects_attributed || 0}
+            description={
+              selectedProjectId === "all"
+                ? "Bugs across active sprints"
+                : `Bugs in ${comparison?.sprint_name || "current sprint"}`
+            }
+            icon={<AlertCircle size={16} className="sm:w-5 sm:h-5" />}
+            watermarkIcon={<AlertCircle size={120} strokeWidth={3} />}
+            iconContainerClassName="bg-destructive/10 text-destructive border-destructive/20"
+            watermarkClassName="text-destructive/5 group-hover:text-destructive/5"
+            helpId="quality_gap"
+            onHelpClick={handleHelpClick}
+          />
 
-          <Card className="p-3.5 sm:p-5 lg:p-6 bg-card border-border hover:border-emerald-500/10 transition-all duration-500 group relative flex h-full min-w-0 flex-col overflow-hidden rounded-xl sm:rounded-2xl">
-            <div className="pointer-events-none absolute -right-4 -top-4 z-0 text-emerald-500/5 transition-colors group-hover:text-emerald-500/5">
-              <Briefcase size={120} strokeWidth={3} />
-            </div>
-            <div className="relative z-10 mb-3 flex items-start justify-between gap-2 sm:mb-4">
-              <div className="flex min-w-0 items-start gap-2 text-emerald-500">
-                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-emerald-500/10 flex items-center justify-center border border-emerald-500/20 shrink-0">
-                  <Briefcase size={16} className="sm:w-5 sm:h-5" />
-                </div>
-                <span className="min-w-0 break-words text-xs font-black uppercase leading-tight tracking-wide text-muted-foreground">
-                  Workload
+          <DeveloperKpiCard
+            label="Workload"
+            value={latestMetrics.workload?.total ?? 0}
+            description={
+              selectedProjectId === "all"
+                ? "Items across active sprints"
+                : `Assigned in ${comparison?.sprint_name || "current sprint"}`
+            }
+            icon={<Briefcase size={16} className="sm:w-5 sm:h-5" />}
+            watermarkIcon={<Briefcase size={120} strokeWidth={3} />}
+            iconContainerClassName="bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
+            watermarkClassName="text-emerald-500/5 group-hover:text-emerald-500/5"
+            helpId="workload"
+            onHelpClick={handleHelpClick}
+            valueBadge={
+              latestMetrics.workload?.status ? (
+                <span
+                  className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-bold uppercase tracking-wide ${
+                    getWorkloadStatusBadge(latestMetrics.workload.status)?.className || ""
+                  }`}
+                >
+                  {latestMetrics.workload.status}
                 </span>
-              </div>
-              <button
-                onClick={(e) => { e.stopPropagation(); handleHelpClick('workload'); }}
-                className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
-                title="Learn more about this metric"
-              >
-                <HelpCircle size={15} />
-              </button>
-            </div>
-            <div className="relative z-10">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="break-words text-2xl font-black leading-none sm:text-3xl">
-                  {latestMetrics.workload?.total ?? 0}
-                </div>
-                {latestMetrics.workload?.status && (
-                  <span className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-bold uppercase tracking-wide ${getWorkloadStatusBadge(latestMetrics.workload.status)?.className || ""}`}>
-                    {latestMetrics.workload.status}
-                  </span>
-                )}
-              </div>
-              <p className="mt-2 break-words text-xs font-semibold uppercase leading-snug tracking-wide text-muted-foreground">
-                {selectedProjectId === "all"
-                  ? "Items across active sprints"
-                  : `Assigned in ${comparison?.sprint_name || "current sprint"}`}
-              </p>
-              {latestMetrics.workload?.ideal_min !== undefined && latestMetrics.workload?.ideal_max !== undefined && (
-                <p className="mt-1 break-words text-xs font-semibold leading-snug text-foreground">
-                  Ideal: {latestMetrics.workload.ideal_min}–{latestMetrics.workload.ideal_max}
-                </p>
-              )}
-            </div>
-          </Card>
+              ) : undefined
+            }
+            extraDescription={
+              latestMetrics.workload?.ideal_min !== undefined &&
+              latestMetrics.workload?.ideal_max !== undefined
+                ? `Ideal: ${latestMetrics.workload.ideal_min}–${latestMetrics.workload.ideal_max}`
+                : undefined
+            }
+          />
         </div>
 
         {/* Performance Trends Section */}
@@ -886,5 +817,98 @@ export default function DeveloperDetailsPage({
         activeTermId={activeHelpId}
       />
     </div>
+  );
+}
+
+/**
+ * Shared centered spinner and label used for both initial page load and
+ * subsequent filter refreshes on the developer metrics detail page.
+ */
+function DeveloperMetricsLoader() {
+  return (
+    <div className="flex flex-col items-center gap-4">
+      <div className="w-12 h-12 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
+      <p className="text-muted-foreground font-medium animate-pulse">
+        Loading developer performance data...
+      </p>
+    </div>
+  );
+}
+
+interface DeveloperKpiCardProps {
+  label: string;
+  value: string | number;
+  description: string;
+  icon: React.ReactNode;
+  watermarkIcon: React.ReactNode;
+  iconContainerClassName: string;
+  watermarkClassName: string;
+  helpId: string;
+  onHelpClick: (id: string) => void;
+  valueBadge?: React.ReactNode;
+  extraDescription?: string;
+}
+
+/**
+ * KPI card for the developer detail metrics section styled to match Dashboard
+ * KPI cards (heading, description typography/colors, border, and hover ring).
+ */
+function DeveloperKpiCard({
+  label,
+  value,
+  description,
+  icon,
+  watermarkIcon,
+  iconContainerClassName,
+  watermarkClassName,
+  helpId,
+  onHelpClick,
+  valueBadge,
+  extraDescription,
+}: DeveloperKpiCardProps) {
+  return (
+    <Card className="relative flex h-full min-w-0 flex-col gap-2 sm:gap-3 overflow-hidden rounded-xl border-2 border-primary bg-card bg-none p-3.5 sm:p-4 lg:p-5 backdrop-blur-none transition-all duration-200 hover:ring-2 hover:ring-inset hover:ring-primary group">
+      <div className={`pointer-events-none absolute -right-4 -top-4 z-0 transition-colors ${watermarkClassName}`}>
+        {watermarkIcon}
+      </div>
+      <div className="relative z-10 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className={`w-8 h-8 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center border shrink-0 ${iconContainerClassName}`}>
+            {icon}
+          </div>
+          <h3 className="min-w-0 break-words text-xs sm:text-[0.8125rem] font-bold uppercase leading-tight tracking-wider text-primary group-hover:text-foreground/80 transition-colors">
+            {label}
+          </h3>
+        </div>
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onHelpClick(helpId);
+          }}
+          className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
+          title="Learn more about this metric"
+        >
+          <HelpCircle size={15} />
+        </button>
+      </div>
+      <div className="relative z-10 flex flex-1 flex-col gap-2 sm:gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="break-words text-2xl font-black leading-none tracking-tight sm:text-3xl">
+            {value}
+          </p>
+          {valueBadge}
+        </div>
+        <div className="mt-auto border-t border-border pt-2">
+          <p className="break-words text-xs font-medium leading-relaxed text-primary">
+            {description}
+          </p>
+          {extraDescription && (
+            <p className="mt-1 break-words text-xs font-medium leading-snug text-foreground">
+              {extraDescription}
+            </p>
+          )}
+        </div>
+      </div>
+    </Card>
   );
 }
