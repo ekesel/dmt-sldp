@@ -441,7 +441,9 @@ def allocation_warning(allocations, unset_project=None, gaps=None):
     if gaps:
         parts.append(f'No allocation in {gaps_text(gaps)} but has work in these sprints')
     if unset_project:
-        parts.append(f'No allocation on {unset_project} (counted at 100%)')
+        # AI GENERATED CODE START
+        parts.append(f'No allocation on {unset_project}')  # e.g. 'VEDA in May 2026'
+        # AI GENERATED CODE END
     elif not allocations and not gaps:
         parts.append('No allocation set (counted at 100%)')
     total = sum(a['percent'] for a in allocations)
