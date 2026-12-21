@@ -65,8 +65,11 @@ interface MockWorkload {
   completed: number;
   todo: number;
   status: string;
-  ideal_min: number;
-  ideal_max: number;
+  // AI GENERATED CODE START
+  ideal_min: number | null;
+  ideal_max: number | null;
+  allocation_warning?: string | null;
+  // AI GENERATED CODE END
 }
 
 interface MockMetricRow {
@@ -429,6 +432,27 @@ describe("DeveloperDetailsPage Workload KPI card", () => {
     });
   });
 
+  // AI GENERATED CODE START
+  it("shows 'Not allocated' with the allocation warning and no ideal range", async () => {
+    const warning = "No allocation on this project in May 2026. Workload status may not be accurate.";
+    vi.mocked(developers.getMetrics).mockResolvedValue([
+      {
+        ...sprint0Row,
+        is_selected: true,
+        workload: { ...sprint0Row.workload!, status: "Not allocated", ideal_min: null, ideal_max: null, allocation_warning: warning },
+      },
+    ]);
+    render(<DeveloperDetailsPage params={makeParamsPromise("dev@example.com")} />);
+
+    await waitFor(() => {
+      const card = getWorkloadKpiCard();
+      expect(within(card).getByText("Not allocated")).toBeInTheDocument();
+      expect(within(card).getByText(warning)).toBeInTheDocument();
+      expect(within(card).queryByText(/Ideal:/)).not.toBeInTheDocument();
+    });
+  });
+
+  // AI GENERATED CODE END
   it("matches the Team Workload dashboard total and status for the same sprint", async () => {
     const teamAssigneeForSprint1: AssigneeEntry = {
       id: 1,

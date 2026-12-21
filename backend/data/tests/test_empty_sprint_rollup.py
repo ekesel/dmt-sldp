@@ -148,3 +148,27 @@ class CoAssignedBugsTest(TenantTestCase):
         self.assertEqual(defects['anushka@x.test'], 1)
         self.assertNotIn('qa@x.test', defects)  # only a co-assignee here: no all-zero row
 # AI GENERATED CODE END
+
+    # AI GENERATED CODE START
+    def test_developer_custom_ai_usage_counts_bugs(self):
+        """Custom AI % on the Metrics page averages bugs and sub-tasks under a bug too; epics stay out."""
+        from configuration.models import Project, SourceConfiguration
+        from data.analytics.metrics import MetricService
+        from data.models import DeveloperMetrics, Sprint, WorkItem
+
+        project = Project.objects.create(tenant=self.tenant, name='Lic', key='LIC')
+        src = SourceConfiguration.objects.create(project=project, source_type='azure_devops', name='A', base_url='https://a.test')
+        sprint = Sprint.objects.create(external_id='s4', source_config_id=src.id, name='Sprint 4',
+                                       start_date=at(1), end_date=at(14), status='completed')
+        made = {}
+        for ext, item_type, ai, parent in (('t1', 'task', 50, None), ('b1', 'bug', 100, None), ('bs1', 'task', 75, 'b1'),
+                                           ('e1', 'epic', 0, None)):
+            made[ext] = WorkItem.objects.create(source_config_id=src.id, external_id=ext, title=ext, item_type=item_type,
+                                                status='Done', status_category='done', sprint=sprint, parent=made.get(parent),
+                                                assignee_email='dev@samta.ai', ai_usage_percent=ai,
+                                                created_at=at(2), updated_at=at(3), resolved_at=at(3))
+
+        MetricService.populate_developer_metrics(sprint.id)
+
+        self.assertEqual(DeveloperMetrics.objects.get(developer_email='dev@samta.ai', project=project).ai_usage_percent, 75)
+    # AI GENERATED CODE END

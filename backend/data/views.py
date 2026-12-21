@@ -418,7 +418,12 @@ class DeveloperListView(APIView):
         from data.analytics.identity_resolver import get_inactive_user_emails_expanded, get_non_developer_user_emails_expanded
         inactive_user_emails = get_inactive_user_emails_expanded(tenant=getattr(request.user, 'tenant', None))
         non_dev_emails = get_non_developer_user_emails_expanded(tenant=getattr(request.user, 'tenant', None))
-        
+        # AI GENERATED CODE START
+        # Whitelist: only users whose role_category is DEVELOPER (role-less sync users are excluded)
+        from data.analytics.identity_resolver import get_developer_user_emails_expanded
+        developer_emails = get_developer_user_emails_expanded(tenant=getattr(request.user, 'tenant', None))
+        # AI GENERATED CODE END
+
         queryset = DeveloperMetrics.objects.exclude(developer_email__isnull=True).exclude(developer_email='')
         
         exclude_emails = set(inactive_user_emails).union(set(non_dev_emails))
@@ -445,9 +450,13 @@ class DeveloperListView(APIView):
             raw_email = (m['developer_email'] or '').strip().lower()
             if not raw_email:
                 continue
-                
+
             email = resolver.resolve(raw_email)
-            
+            # AI GENERATED CODE START
+            if raw_email not in developer_emails and email.lower() not in developer_emails:
+                continue
+            # AI GENERATED CODE END
+
             # Find the actual name:
             # 1. Check if the canonical email (or any alias) has a registered name in User table
             full_name = ""
@@ -741,7 +750,8 @@ def _dashboard_workload_row(project_id, sprint_ids, me, resolver):
     row = next((r for r in rows if resolver.resolve(r['email'].strip().lower()).lower() == me), None)
     if not row:
         return None
-    keys = ('total', 'in_progress', 'completed', 'todo', 'percentile', 'effective_load', 'capacity', 'ideal_min', 'ideal_max')
+    keys = ('total', 'in_progress', 'completed', 'todo', 'percentile', 'effective_load', 'capacity', 'ideal_min', 'ideal_max',
+            'has_allocation', 'allocation_warning')
     return {**{k: row.get(k) for k in keys}, 'status': row['workload_status']}
 # AI GENERATED CODE END
 
@@ -758,10 +768,10 @@ def _inject_workload(data_list, resolved_id, project_id=None, shown_sprint=None)
         get_workload_settings, team_workload, workload_items, latest_sprint_ids_per_project, allocation_timeline,
         sprint_day, settings_timeline, workload_bucket,
         # AI GENERATED CODE START
-        allocation_totals,
+        allocation_totals, allocation_for,
         # AI GENERATED CODE END
     )
-    
+
     # 1. Fetch all linked email aliases (GitHub, Jira, etc.) of the developer
     resolver = IdentityResolver()
     resolver.load()
@@ -849,7 +859,21 @@ def _inject_workload(data_list, resolved_id, project_id=None, shown_sprint=None)
             team_counts[resolver.resolve(row['assignee_email'].strip().lower()).lower()] += row['n']
         team_counts[me] = total_tasks
         # AI GENERATED CODE START
-        workload = team_workload(team_counts, days, alloc_tl, settings_tl, resolver, totals=allocation_totals())[0].get(me, {'percentile': None, 'status': 'Underutilised', 'effective_load': 0})
+        totals = allocation_totals()
+        workload = team_workload(team_counts, days, alloc_tl, settings_tl, resolver, totals=totals)[0].get(me)
+        not_allocated = (
+            alloc_tl and get_workload_settings(days[0], settings_tl)['use_allocation']
+            and not any(allocation_for(alloc_tl, me, d) for d in days)
+        )
+        if workload is None and not_allocated:
+            # No items and no share on the project in the sprint's month: nothing to judge.
+            workload = {'percentile': None, 'status': 'Not allocated', 'effective_load': 0,
+                        'capacity': None, 'ideal_min': None, 'ideal_max': None}
+        elif workload is None:
+            # No items in the sprint: the ideal range still comes from level x allocation (count doesn't matter).
+            ideal = team_workload({me: 1}, days, alloc_tl, settings_tl, resolver, totals=totals)[0][me]
+            workload = {'percentile': None, 'status': 'Underutilised', 'effective_load': 0,
+                        'capacity': ideal['capacity'], 'ideal_min': ideal['ideal_min'], 'ideal_max': ideal['ideal_max']}
         # AI GENERATED CODE END
         workload_status = workload['status']
             
@@ -865,6 +889,14 @@ def _inject_workload(data_list, resolved_id, project_id=None, shown_sprint=None)
             'capacity': workload.get('capacity'),
             'ideal_min': workload.get('ideal_min'),
             'ideal_max': workload.get('ideal_max'),
+            # AI GENERATED CODE START
+            # Same fields as the dashboard card row: False + warning when the sprint's month has no share.
+            'has_allocation': not not_allocated,
+            'allocation_warning': (
+                f'No allocation on this project in {days[0]:%b %Y}. Workload status may not be accurate.'
+                if not_allocated else None
+            ),
+            # AI GENERATED CODE END
         }
 
 
@@ -1779,7 +1811,7 @@ class AssigneeDistributionView(APIView):
             member_allocations, workload_note, allocation_note, allocation_gaps, with_carried_over, workload_bucket,
             allocation_warning, average_allocation, settings_timeline,
             # AI GENERATED CODE START
-            capacity_parts, allocation_totals,
+            capacity_parts, capacity_days, allocation_totals,
             # AI GENERATED CODE END
         )
         settings_tl = settings_timeline()  # read once: every settings lookup below is by day off this timeline
@@ -1790,6 +1822,11 @@ class AssigneeDistributionView(APIView):
         completed = Q(end_date__lt=now)
         # One judging day per sprint in the window (level, settings and allocation in effect then).
         days = []
+        # AI GENERATED CODE START
+        day_of_sprint = {}  # sprint id -> its judging day
+        project_of_sprint = {}  # All Projects: sprint id -> its project id
+        passed = {}  # carried-over item id -> window sprint ids it passed through
+        # AI GENERATED CODE END
         project_parts = []  # All Projects: (project id, Q of its window items, judging days) per project
         try:
             if project_id and project_id not in ['null', 'undefined']:
@@ -1813,9 +1850,14 @@ class AssigneeDistributionView(APIView):
                 rows = list(sprint_qs.values_list('id', 'start_date', 'end_date'))
                 relevant_sprint_ids = [r[0] for r in rows]
                 days = [sprint_day(start, end) for _, start, end in rows]
+                # AI GENERATED CODE START
+                day_of_sprint = {sid: sprint_day(start, end) for sid, start, end in rows}
+                # AI GENERATED CODE END
 
                 if relevant_sprint_ids:
-                    work_items = WorkItem.objects.filter(with_carried_over(relevant_sprint_ids))
+                    # AI GENERATED CODE START
+                    work_items = WorkItem.objects.filter(with_carried_over(relevant_sprint_ids, passed))
+                    # AI GENERATED CODE END
                 else:
                     work_items = WorkItem.objects.filter(source_config_id__in=source_ids).none()
             else:
@@ -1852,8 +1894,13 @@ class AssigneeDistributionView(APIView):
                     rows = list(sprint_qs.values_list('id', 'start_date', 'end_date'))
                     if rows:
                         relevant_sprint_ids.extend(r[0] for r in rows)
-                        project_parts.append((proj.id, with_carried_over([r[0] for r in rows]),
+                        # AI GENERATED CODE START
+                        project_parts.append((proj.id, with_carried_over([r[0] for r in rows], passed),
                                               [sprint_day(s, e) for _, s, e in rows]))
+                        for sid, s, e in rows:
+                            day_of_sprint[sid] = sprint_day(s, e)
+                            project_of_sprint[sid] = proj.id
+                        # AI GENERATED CODE END
 
                 if project_parts:
                     work_items = WorkItem.objects.filter(functools.reduce(operator.or_, (q for _, q, _ in project_parts)))
@@ -1884,9 +1931,19 @@ class AssigneeDistributionView(APIView):
                 aggregation[email] = {
                     'id': user_id, 'name': name or email, 'email': email, 'is_portal_user': is_portal,
                     'total': 0, 'in_progress': 0, 'completed': 0, 'durations': [],
+                    # AI GENERATED CODE START
+                    'worked_sprints': set(),
+                    # AI GENERATED CODE END
                 }
             agg = aggregation[email]
             agg['total'] += 1
+            # AI GENERATED CODE START
+            # Window sprints the item sits in; a carried-over one sits in a later sprint, so the ones it passed.
+            if row['sprint_id'] in day_of_sprint:
+                agg['worked_sprints'].add(row['sprint_id'])
+            else:
+                agg['worked_sprints'].update(passed.get(row['id'], ()))
+            # AI GENERATED CODE END
             bucket = workload_bucket(row['status'], row['status_category'])
             if bucket == 'in_progress':
                 agg['in_progress'] += 1
@@ -1899,7 +1956,9 @@ class AssigneeDistributionView(APIView):
                     if duration is not None:
                         agg['durations'].append(duration)
 
-        row_fields = ('id', 'status', 'status_category', 'resolved_at', 'started_at', MetricService.FIRST_RESOLUTION)
+        # AI GENERATED CODE START
+        row_fields = ('id', 'sprint_id', 'status', 'status_category', 'resolved_at', 'started_at', MetricService.FIRST_RESOLUTION)
+        # AI GENERATED CODE END
         resolver = IdentityResolver()
         resolver.load()
         for credited_row in _workload_credits(work_items, row_fields, resolver, getattr(request.user, 'tenant', None)):
@@ -1958,7 +2017,22 @@ class AssigneeDistributionView(APIView):
         # Workload status: items vs each member's ideal range (level x allocation per sprint); percentile = rank.
         # AI GENERATED CODE START
         totals = allocation_totals()  # gap months count what the person's other projects leave free
-        statuses, levels = team_workload({r['email']: r['total'] for r in result}, days, alloc_tl, settings_tl, resolver, parts=parts, totals=totals)
+        # Project view: sprints before joining / in a gap add capacity only where the person has items.
+        # One day per sprint (two sprints on one day = that day twice).
+        worked = {
+            e: [day_of_sprint[sid] for sid in agg['worked_sprints'] if sid in day_of_sprint]
+            for e, agg in aggregation.items()
+        } if alloc_tl is not None else None
+        # All Projects: the same per project ({project id: {email: days}}), so a project's sprints before joining
+        # add capacity only where the person has items in that project.
+        worked_by_project = {}
+        if parts is not None:
+            for e, agg in aggregation.items():
+                for sid in agg['worked_sprints']:
+                    if sid in project_of_sprint:
+                        worked_by_project.setdefault(project_of_sprint[sid], {}).setdefault(e, []).append(day_of_sprint[sid])
+        part_worked = [worked_by_project.get(pid, {}) for pid, _, _ in project_parts] if parts is not None else None
+        statuses, levels = team_workload({r['email']: r['total'] for r in result}, days, alloc_tl, settings_tl, resolver, parts=parts, totals=totals, worked=worked, part_worked=part_worked)
         # AI GENERATED CODE END
         # Tooltip: allocation per project in the latest viewed sprint's month, and one plain line on the status.
         unset_project = None  # project view: the person has no allocation on it, so it counts at 100%
@@ -1985,7 +2059,13 @@ class AssigneeDistributionView(APIView):
         allocations = member_allocations([r['email'] for r in result], timezone.localdate(), timelines)
         # AI GENERATED CODE END
         use_allocation = get_workload_settings(ref_day, settings_tl)['use_allocation']
-        gaps = allocation_gaps(gap_parts) if use_allocation else {}
+        # AI GENERATED CODE START
+        if parts is not None:
+            gap_worked = {pid: worked_by_project.get(pid, {}) for pid, _, _ in project_parts}
+        else:
+            gap_worked = {gap_parts[0][0]: worked} if worked is not None and gap_parts else None
+        gaps = allocation_gaps(gap_parts, gap_worked) if use_allocation else {}
+        # AI GENERATED CODE END
         # AI GENERATED CODE START
         # All Projects tooltip: per project the average share over its viewed sprints (what the capacity used),
         # only projects the person worked on and was ever allocated to in those sprints.
@@ -1997,7 +2077,10 @@ class AssigneeDistributionView(APIView):
                 for k in keys:
                     if not any(allocation_for(tl, k, d) for d in proj_days):
                         continue
-                    share = average_allocation(tl, k, proj_days, settings_tl, totals)
+                    # AI GENERATED CODE START
+                    k_days = [d for d, _ in capacity_days([(d, get_workload_settings(d, settings_tl)) for d in proj_days], k, tl, worked_by_project.get(proj_id, {}))]
+                    share = average_allocation(tl, k, k_days, settings_tl, totals)
+                    # AI GENERATED CODE END
                     if share:
                         avg_allocations.setdefault(k, []).append({'project_id': proj_id, 'project': name, 'percent': share})
             for rows in avg_allocations.values():
@@ -2009,7 +2092,7 @@ class AssigneeDistributionView(APIView):
             r.update(statuses.get(r['email'], {'percentile': None, 'status': None, 'effective_load': 0}))
             r['workload_status'] = r.pop('status')
             r['allocations'] = allocations.get(r['email'], [])
-            r['workload_note'] = workload_note(r['total'], r['ideal_min'], r['ideal_max'], sprint_count) if r['workload_status'] else None
+            r['workload_note'] = workload_note(r['total'], r['ideal_min'], r['ideal_max'], r.get('sprints') or sprint_count) if r['workload_status'] else None
             # AI GENERATED CODE START
             # Unset = no share on any viewed sprint (a gap at the latest one alone is not unset).
             unset = unset_project and use_allocation and not any(
@@ -2023,7 +2106,9 @@ class AssigneeDistributionView(APIView):
                 r['allocation_note'] = None
             elif alloc_tl is not None:
                 # AI GENERATED CODE START
-                share = None if unset else average_allocation(alloc_tl, r['email'], days or [ref_day], settings_tl, totals)
+                # Average over the sprints the capacity counted for them (not the skipped pre-join / gap ones).
+                k_days = [d for d, _ in capacity_days([(d, get_workload_settings(d, settings_tl)) for d in days or [ref_day]], r['email'], alloc_tl, worked)]
+                share = None if unset else average_allocation(alloc_tl, r['email'], k_days, settings_tl, totals)
                 # AI GENERATED CODE END
                 r['allocation_note'] = allocation_note(r['allocations'], unset_project or 'this project', share)
             else:

@@ -287,7 +287,9 @@ class EffectiveDatedCapacityTests(SimpleTestCase):
         # AI GENERATED CODE START
         self.assertAlmostEqual(caps['a'][0], 0.5 + 1.0 + 0.8)  # not in October's sheet: 0% then, counted at 100%
         # AI GENERATED CODE END
-        self.assertAlmostEqual(caps['b'][0], 0.4 + 0.4 + 0.4)  # joined in October: September uses its first month
+        # AI GENERATED CODE START
+        self.assertAlmostEqual(caps['b'][0], 1.0 + 0.4 + 0.4)  # joined in October: September counted at 100%
+        # AI GENERATED CODE END
         self.assertAlmostEqual(caps['c'][0], 3.0)  # never allocated = 100%
 
     # AI GENERATED CODE START
@@ -310,14 +312,66 @@ class EffectiveDatedCapacityTests(SimpleTestCase):
         twin = [((2026, 8), {'e': 0.88}), ((2026, 9), {'x': 1.0}), ((2026, 10), {'x': 1.0}), ((2026, 11), {'e': 0.4})]
         self.assertEqual(average_allocation(ocs, 'e', days[:3], [], [ocs, twin]), 50)  # identical other project still counted
 
-    def test_joined_later_is_not_a_gap(self):
+    def test_joined_later_is_a_gap_only_with_items(self):
         from data.analytics.workload import allocation_gaps
         tl = [((2026, 9), {'x': 1.0}), ((2026, 10), {'v': 1.0, 'e': 0.5}), ((2026, 11), {'v': 1.0})]
         days = [date(2026, 9, 29), date(2026, 10, 13), date(2026, 11, 10)]
         gaps = allocation_gaps([(3, 'OCS', ['v', 'e', 'n'], days, tl)])
-        self.assertNotIn('v', gaps)  # first share in October: September is before joining, not a gap
+        self.assertNotIn('v', gaps)  # September is before joining and no items known there: not flagged
         self.assertEqual([g['month'] for g in gaps['e']], ['2026-11'])  # missing after joining: still a gap
+        with_items = allocation_gaps([(3, 'OCS', ['v', 'e', 'n'], days, tl)], {3: {'v': {date(2026, 9, 29)}}})
+        self.assertEqual([g['month'] for g in with_items['v']], ['2026-09'])  # items before joining: flagged
         self.assertEqual(len(gaps['n']), 3)  # never allocated: every published month flagged
+
+    def test_before_joining_counts_what_other_projects_leave_free(self):
+        from data.analytics.workload import allocation_for, capacity_share
+        # Raj: VEDA from August (99%), nothing before; other projects split what's left of March-July.
+        veda = [((2026, 8), {'r': 0.99}), ((2026, 9), {'r': 0.7})]
+        self.assertIsNone(allocation_for(veda, 'r', date(2026, 3, 10)))  # August's 99% is not borrowed
+        self.assertEqual(capacity_share(veda, 'r', date(2026, 3, 10), [veda]), 1.0)  # nothing else: 100%
+        ocs = [((2026, 3), {'r': 0.6})]
+        self.assertAlmostEqual(capacity_share(veda, 'r', date(2026, 3, 10), [veda, ocs]), 0.4)  # 100% - OCS 60%
+        dmt = [((2026, 3), {'x': 1.0}), ((2026, 10), {'r': 0.3})]  # joins DMT later too
+        self.assertAlmostEqual(capacity_share(veda, 'r', date(2026, 3, 10), [veda, ocs, dmt]), 0.2)  # 40% split by 2
+        self.assertEqual(capacity_share(veda, 'n', date(2026, 3, 10), [veda, ocs]), 1.0)  # never on VEDA: 100%
+
+    def test_sprints_before_joining_add_capacity_only_with_items(self):
+        # Raj: VEDA from September (70%); window July-September.
+        alloc = [((2026, 9), {'r': 0.7})]
+        days = [date(2026, 7, 1), date(2026, 8, 1), date(2026, 9, 1)]
+        cap = lambda k, worked: member_capacity([k], days, [], {}, alloc, worked=worked)[k][0]
+        self.assertAlmostEqual(cap('r', {'r': {date(2026, 9, 1)}}), 0.7)  # July/August: no share, no items
+        self.assertAlmostEqual(cap('r', {'r': {date(2026, 7, 1), date(2026, 9, 1)}}), 1.0 + 0.7)  # items in July
+        self.assertAlmostEqual(cap('r', {'r': set()}), 0.7)  # only carried-over items: September alone
+        aug = [((2026, 10), {'r': 0.7})]  # joins in October: no sprint of the window left
+        self.assertAlmostEqual(member_capacity(['r'], days, [], {}, aug, worked={'r': set()})['r'][0], 3.0)
+        self.assertAlmostEqual(cap('n', {'n': set()}), 3.0)  # never on the project: unchanged
+        self.assertAlmostEqual(cap('r', None), 1.0 + 1.0 + 0.7)  # worked not given (All Projects): unchanged
+
+    def test_per_sprint_capacity_uses_the_sprints_counted(self):
+        from data.analytics.workload import classify_workload
+        alloc = [((2026, 9), {'r': 0.7})]
+        days = [date(2026, 7, 1), date(2026, 8, 1), date(2026, 9, 1), date(2026, 9, 15), date(2026, 9, 29)]
+        counted = {}
+        caps = member_capacity(['r'], days, [], {}, alloc, worked={'r': set(days[2:])}, counted=counted)
+        self.assertEqual(counted, {'r': 3})  # July/August: no share, no items
+        r = classify_workload({'r': 6}, caps, 5, DEFAULT_SETTINGS, counted)['r']
+        self.assertEqual((r['capacity'], r['sprints']), (0.7, 3))  # 2.1 / 3, not 2.1 / 5
+        self.assertEqual((r['ideal_min'], r['ideal_max']), (9, 14))  # 3 x ceil(2.1) .. 3 x ceil(4.2) - 1
+
+    def test_same_day_sprints_count_once_per_sprint_with_items(self):
+        alloc = [((2026, 9), {'r': 0.7})]
+        days = [date(2026, 7, 1), date(2026, 7, 1), date(2026, 9, 1)]  # two parallel July sprints
+        cap = lambda worked: member_capacity(['r'], days, [], {}, alloc, worked={'r': worked})['r'][0]
+        self.assertAlmostEqual(cap([date(2026, 7, 1)]), 1.0 + 0.7)  # items in one of them only
+        self.assertAlmostEqual(cap([date(2026, 7, 1)] * 2), 2.0 + 0.7)  # items in both
+
+    def test_tooltip_average_skips_sprints_not_counted(self):
+        from data.analytics.workload import average_allocation, capacity_days
+        alloc = [((2026, 9), {'r': 0.7})]
+        per_day = [(d, DEFAULT_SETTINGS) for d in (date(2026, 7, 1), date(2026, 8, 1), date(2026, 9, 1))]
+        k_days = [d for d, _ in capacity_days(per_day, 'r', alloc, {'r': [date(2026, 9, 1)]})]
+        self.assertEqual(average_allocation(alloc, 'r', k_days, []), 70)  # not (100 + 100 + 70) / 3
 
     # AI GENERATED CODE END
     def test_left_project_is_not_a_gap(self):
@@ -558,6 +612,53 @@ class TeamWorkloadWindowTest(TenantTestCase):
         force_authenticate(request, user=self.viewer)
         return {r['email']: r for r in AssigneeDistributionView.as_view()(request).data}
 
+    # AI GENERATED CODE START
+    def test_all_projects_skips_sprints_before_joining_without_items(self):
+        veda, src = self.project('VEDA')
+        self.sprint(src, 75)  # before Raj joined VEDA, no items of his
+        recent = self.sprint(src, 3)
+        self.items(src, recent, 'raj@x.test', 3)
+        self.allocate('raj@x.test', veda, 70, month_offset=-1)
+        raj = self.get()['raj@x.test']
+        self.assertEqual((raj['ideal_min'], raj['ideal_max']), (3, 4))  # 0.7 once, not 1.0 + 0.7 (6..10)
+        self.assertEqual(raj['allocation_gaps'], [])  # pre-join month without items: no warning
+
+    def test_all_projects_keeps_project_allocated_from_next_month(self):
+        veda, src_v = self.project('VEDA')
+        ocs, src_o = self.project('OCS')
+        sv, so = self.sprint(src_v, 3), self.sprint(src_o, 3)
+        self.items(src_v, sv, 'raj@x.test', 2)
+        self.items(src_o, so, 'raj@x.test', 2)
+        self.allocate('raj@x.test', ocs, 50, month_offset=-1)
+        self.allocate('raj@x.test', veda, 50, month_offset=1)  # VEDA's sheet for next month is already out
+        raj = self.get()['raj@x.test']
+        # VEDA now = 100% - OCS 50% = 0.5, so 0.5 + 0.5 capacity (not OCS's 0.5 alone: 2..2).
+        self.assertEqual((raj['ideal_min'], raj['ideal_max']), (4, 5))
+
+    def test_banner_counts_carried_over_items_before_joining(self):
+        from data.analytics.workload import workload_warnings
+        from data.models import Sprint, WorkItem
+        from users.models import User
+        veda, src = self.project('VEDA')
+        old = self.sprint(src, 75)
+        old.external_id = 'jira_sprint_24'
+        old.save()
+        running = Sprint.objects.create(external_id='jira_sprint_25', source_config_id=src.id, name='S25',
+                                        start_date=self.now - timezone.timedelta(days=1),
+                                        end_date=self.now + timezone.timedelta(days=13))
+        self.allocate('raj@x.test', veda, 70, month_offset=-1)
+        for offset in (-2, -3):  # the old sprint's month has a published sheet, without Raj
+            self.allocate('other@x.test', veda, 100, month_offset=offset)
+        raj = User.objects.get(email='raj@x.test')
+        WorkItem.objects.create(external_id='V-1', source_config_id=src.id, sprint=running, title='t', status='s',
+                                status_category='in_progress', created_at=self.now, updated_at=self.now,
+                                assignee_email='raj@x.test', resolved_assignee=raj,
+                                raw_source_data={'fields': {'customfield_10020': [
+                                    {'id': n, 'state': 'closed', 'boardId': 1} for n in (24, 25)]}})
+        codes = {w['code']: w['message'] for w in workload_warnings(veda.id)}
+        self.assertIn('raj@x.test', codes.get('allocation_not_set', ''))  # carried from the pre-join sprint
+
+    # AI GENERATED CODE END
     def test_ado_tasks_under_issues_count_but_jira_subtasks_do_not(self):
         from configuration.models import SourceConfiguration
         from data.models import WorkItem
@@ -602,6 +703,13 @@ class TeamWorkloadWindowTest(TenantTestCase):
         self.assertEqual((row['total'], row['in_progress'], row['completed']), (1, 1, 0))
         # All Projects counts it too.
         self.assertEqual(self.get()['dev@x.test']['in_progress'], 1)
+        # AI GENERATED CODE START
+        from data.analytics.workload import with_carried_over
+        passed = {}
+        with_carried_over([done_sprint.id], passed)
+        sm1 = WorkItem.objects.get(external_id='SM-1').id
+        self.assertEqual(passed, {sm1: {done_sprint.id}})  # carried item -> the window sprint it passed through
+        # AI GENERATED CODE END
 
     def test_all_projects_uses_each_projects_allocation(self):
         x, src_x = self.project('X')

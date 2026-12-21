@@ -890,7 +890,12 @@ class MetricService:
                 defects = dev_bugs.distinct().count()
                 # AI GENERATED CODE END
                 avg_coverage = dev_work_items.aggregate(avg=Avg('coverage_percent'))['avg']
-                avg_ai_usage = dev_work_items.aggregate(avg=Avg('ai_usage_percent'))['avg'] or 0
+                # AI GENERATED CODE START
+                # Custom (self-reported) AI %: every item they worked on except epics/features — bugs and
+                # sub-tasks under a bug count too (AI used on a fix is still AI use).
+                ai_items = base_work_items.exclude(item_type__in=['epic', 'feature', 'portfolio'])
+                avg_ai_usage = ai_items.aggregate(avg=Avg('ai_usage_percent'))['avg'] or 0
+                # AI GENERATED CODE END
                 avg_code_ai = dev_prs.filter(ANALYZED_PRS).aggregate(avg=Avg('ai_code_percent'))['avg'] or 0
                 
                 # Fallback: if no PR-level AI scan data, use rollup on WorkItem.code_ai_usage_percent.

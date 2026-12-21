@@ -163,3 +163,37 @@ class AssigneeDistributionViewTest(TenantTestCase):
         self.assertEqual(workload['status'], dash['workload_status'])
         self.assertEqual((workload['ideal_min'], workload['ideal_max']), (dash['ideal_min'], dash['ideal_max']))
     # AI GENERATED CODE END
+
+    # AI GENERATED CODE START
+    def test_developer_page_ideal_range_without_items(self):
+        """No items in the sprint: card still shows the ideal range (level x allocation), not '–'."""
+        from data.views import _inject_workload
+        sprint = self.sprints[1]
+        sprint.source_config_id = self.source1.id
+        sprint.save()
+        page = [{'sprint_name': sprint.name}]
+        _inject_workload(page, 'idle.dev@example.com', str(self.project1.id))
+        workload = page[0]['workload']
+        self.assertEqual((workload['total'], workload['status']), (0, 'Underutilised'))
+        self.assertIsNotNone(workload['ideal_min'])
+        self.assertGreaterEqual(workload['ideal_max'], workload['ideal_min'])
+
+    def test_developer_page_not_allocated_without_items(self):
+        """No items and no share on the project in the sprint's month (joined later): 'Not allocated', no range."""
+        from data.views import _inject_workload
+        from users.models import ResourceAllocation
+        sprint = self.sprints[1]
+        sprint.source_config_id = self.source1.id
+        sprint.save()
+        later = (sprint.start_date + timezone.timedelta(days=62)).date()
+        idle = User.objects.create_user(username='idle', email='idle.dev@example.com', password='p')
+        ResourceAllocation.objects.create(developer=idle, project=self.project1, month=later.month, year=later.year,
+                                          percentage_allocated=70, status='PUBLISHED')
+        page = [{'sprint_name': sprint.name}]
+        _inject_workload(page, 'idle.dev@example.com', str(self.project1.id))
+        workload = page[0]['workload']
+        self.assertEqual((workload['total'], workload['status']), (0, 'Not allocated'))
+        self.assertEqual((workload['ideal_min'], workload['ideal_max']), (None, None))
+        self.assertFalse(workload['has_allocation'])
+        self.assertIn('No allocation on this project', workload['allocation_warning'])
+    # AI GENERATED CODE END

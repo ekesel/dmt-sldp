@@ -35,6 +35,12 @@ function getWorkloadStatusBadge(status?: string | null) {
   if (s === 'balanced') {
     return { label: status, className: 'bg-green-500/10 text-green-500 border-green-500/20' };
   }
+  // AI GENERATED CODE START
+  // No allocation on the project in the selected sprint and no items: neutral, not a load problem.
+  if (s === 'not allocated') {
+    return { label: status, className: 'bg-muted text-muted-foreground border-border' };
+  }
+  // AI GENERATED CODE END
   return { label: status, className: 'bg-warning/10 text-warning border-warning/20' };
 }
 
@@ -482,10 +488,21 @@ export default function DeveloperDetailsPage({
               ) : undefined
             }
             extraDescription={
-              latestMetrics.workload?.ideal_min !== undefined &&
-              latestMetrics.workload?.ideal_max !== undefined
-                ? `Ideal: ${latestMetrics.workload.ideal_min}–${latestMetrics.workload.ideal_max}`
-                : undefined
+              <>
+                {/* != null: the API sends null ideal range when the developer was not allocated that sprint */}
+                {latestMetrics.workload?.ideal_min != null &&
+                  latestMetrics.workload?.ideal_max != null && (
+                    <p className="mt-1 break-words text-xs font-medium leading-snug text-foreground">
+                      Ideal: {latestMetrics.workload.ideal_min}–{latestMetrics.workload.ideal_max}
+                    </p>
+                  )}
+                {latestMetrics.workload?.allocation_warning && (
+                  <p className="mt-1 flex items-start gap-1 break-words text-xs font-medium leading-snug text-warning">
+                    <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
+                    <span>{latestMetrics.workload.allocation_warning}</span>
+                  </p>
+                )}
+              </>
             }
           />
         </div>
@@ -794,7 +811,9 @@ export default function DeveloperDetailsPage({
                       </span>
                     </div>
                   )}
-                  {latestMetrics.workload.ideal_min !== undefined && latestMetrics.workload.ideal_max !== undefined && (
+                  {/* AI GENERATED CODE START */}
+                  {latestMetrics.workload.ideal_min != null && latestMetrics.workload.ideal_max != null && (
+                  /* AI GENERATED CODE END */
                     <div className="flex flex-wrap items-center justify-between text-xs sm:text-sm gap-1 pt-1">
                       <span className="text-muted-foreground font-medium text-[11px] sm:text-xs">
                         Target Range
@@ -804,6 +823,14 @@ export default function DeveloperDetailsPage({
                       </span>
                     </div>
                   )}
+                  {/* AI GENERATED CODE START */}
+                  {latestMetrics.workload.allocation_warning && (
+                    <div className="flex items-start gap-1 pt-1 text-xs font-medium text-warning">
+                      <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
+                      <span className="break-words">{latestMetrics.workload.allocation_warning}</span>
+                    </div>
+                  )}
+                  {/* AI GENERATED CODE END */}
                 </div>
               </Card>
             )}
@@ -846,7 +873,7 @@ interface DeveloperKpiCardProps {
   helpId: string;
   onHelpClick: (id: string) => void;
   valueBadge?: React.ReactNode;
-  extraDescription?: string;
+  extraDescription?: React.ReactNode;
 }
 
 /**
@@ -902,11 +929,7 @@ function DeveloperKpiCard({
           <p className="break-words text-xs font-medium leading-relaxed text-primary">
             {description}
           </p>
-          {extraDescription && (
-            <p className="mt-1 break-words text-xs font-medium leading-snug text-foreground">
-              {extraDescription}
-            </p>
-          )}
+          {extraDescription}
         </div>
       </div>
     </Card>
