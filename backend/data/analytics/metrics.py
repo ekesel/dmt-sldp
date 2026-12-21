@@ -1,6 +1,7 @@
 from __future__ import annotations
 from ..models import WorkItem, Sprint, DailyMetric, AIInsight
-from django.db.models import Avg, Sum, Count, F
+from django.db.models import Avg, Sum, Count, F, Value
+from django.db.models.functions import Coalesce
 from .identity_resolver import get_inactive_user_emails_expanded
 from django.db import connection
 from tenants.models import Tenant
@@ -893,8 +894,30 @@ class MetricService:
                 # AI GENERATED CODE START
                 # Custom (self-reported) AI %: every item they worked on except epics/features — bugs and
                 # sub-tasks under a bug count too (AI used on a fix is still AI use).
-                ai_items = base_work_items.exclude(item_type__in=['epic', 'feature', 'portfolio'])
-                avg_ai_usage = ai_items.aggregate(avg=Avg('ai_usage_percent'))['avg'] or 0
+                # ClickUp sub-tasks carry no sprint of their own (e.g. a bug's fix sub-tasks sit in
+                # "Reported Bugs"), so take their sub-tasks with no sprint from the sprint's items too.
+                # Items they share as a later ClickUp assignee count too (bug_filter), as ClickUp counts them.
+                # Blank AI % counts as 0, like ClickUp's per-sprint AI average.
+                sprint_item_ids = WorkItem.objects.filter(
+                    in_sprint(sprint), source_config_id__in=source_conf_ids,
+                ).values('id')
+                shared_items = WorkItem.objects.filter(bug_filter, in_sprint(sprint), source_config_id__in=source_conf_ids)
+                sprintless_subtasks = WorkItem.objects.filter(
+                    bug_filter, parent_id__in=sprint_item_ids, sprint__isnull=True, sprints__isnull=True,
+                    source_config_id__in=source_conf_ids,
+                )
+                # Only items really assigned to them, like the tracker's "Assigned To": not an assignee the
+                # sync inferred from sub-tasks (unassigned ADO parent), not items they only contributed to.
+                own_filter = Q(assignee_email__in=aliases, inferred_assignee=False)
+                for email in aliases:
+                    own_filter |= Q(raw_source_data__assignees__contains=[{'email': email}])
+                ai_items = WorkItem.objects.filter(own_filter).filter(
+                    Q(id__in=base_work_items.values('id')) | Q(id__in=shared_items.values('id'))
+                    | Q(id__in=sprintless_subtasks.values('id'))
+                ).exclude(item_type__in=['epic', 'feature', 'portfolio'])
+                avg_ai_usage = ai_items.aggregate(
+                    avg=Avg(Coalesce('ai_usage_percent', Value(0.0)))
+                )['avg'] or 0
                 # AI GENERATED CODE END
                 avg_code_ai = dev_prs.filter(ANALYZED_PRS).aggregate(avg=Avg('ai_code_percent'))['avg'] or 0
                 
