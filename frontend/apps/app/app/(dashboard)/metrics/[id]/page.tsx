@@ -328,7 +328,9 @@ export default function DeveloperDetailsPage({
                       <div className="p-1.5 space-y-0.5 max-h-64 overflow-y-auto">
                         {[
                           { id: "all", name: "All Projects Combined" },
-                          ...(developer?.projects ?? []),
+                          ...[...(developer?.projects ?? [])].sort((a, b) =>
+                            Number(Boolean(b.active)) - Number(Boolean(a.active)),
+                          ),
                         ].map((p) => {
                           const isSelected = String(p.id) === selectedProjectId;
                           const isInactive = 'active' in p && p.active === false;
