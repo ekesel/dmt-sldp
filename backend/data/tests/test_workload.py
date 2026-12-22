@@ -700,6 +700,11 @@ class TeamWorkloadWindowTest(TenantTestCase):
         item(jira, sj, 'task', item(jira, sj, 'story'))  # Jira story + sub-task: story only
         item(ado, sa, 'task', item(ado, sa, 'issue'))  # ADO issue + task: both
         self.assertEqual(self.get({'project_id': project.id})['dev@x.test']['in_progress'], 3)
+        # AI GENERATED CODE START
+        bug = item(ado, sa, 'bug', item(ado, sa, 'issue'))  # ADO issue + bug under it: both
+        item(ado, sa, 'task', item(ado, sa, 'task', bug))  # ADO tasks breaking down a bug: neither
+        self.assertEqual(self.get({'project_id': project.id})['dev@x.test']['in_progress'], 5)
+        # AI GENERATED CODE END
 
     def test_jira_carried_over_open_issue_counts_in_window(self):
         from data.models import Sprint, WorkItem
