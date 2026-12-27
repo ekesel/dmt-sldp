@@ -2,6 +2,10 @@ from celery import shared_task
 from channels.layers import get_channel_layer
 from asgiref.sync import async_to_sync
 from django.utils import timezone
+# AI GENERATED CODE START
+from django.db.models import F, Q
+from etl.base import sync_failure_reason
+# AI GENERATED CODE END
 from .models import SourceConfiguration
 from etl.factory import ConnectorFactory
 from django_tenants.utils import schema_context
@@ -89,23 +93,14 @@ def perform_sync_task(self, source_id: int):
         
         # 4. Backfill PM / Tech Lead names to items missing them
         with schema_context(source.project.tenant.schema_name):
-            _backfill_pm_tech_lead(source_id)
-            # Git sources analyze PR diffs during sync; carry that AI % onto the project's work items
-            # (the OCS AI rule reads it). ponytail: board items synced earlier pick it up next sync.
-            if source.source_type in GIT_SOURCE_TYPES:
-                try:
-                    rollup_pr_ai_usage(source.project_id)
-                except Exception:  # the sync itself succeeded; don't report it as failed
-                    logger.exception(f"PR AI rollup failed for source {source_id}")
+            # AI GENERATED CODE START
+            _fill_after_sync(source)
+            # AI GENERATED CODE END
 
         # 5. Success
-        source.last_sync_status = 'success'
-        source.last_sync_at = timezone.now()
-        source.last_error_message = ""
-        source.consecutive_failures = 0
-        source.current_task_id = None
-        source.save()
-        _clear_sync_failure_alerts(source_id)
+        # AI GENERATED CODE START
+        record_sync_success(source)
+        # AI GENERATED CODE END
 
         emit_progress(100, f"Sync completed. {stats.get('item_count', 0)} items processed.", status='success')
         
@@ -138,36 +133,106 @@ def perform_sync_task(self, source_id: int):
         
         # 5. Failure
         try:
-            source = SourceConfiguration.objects.get(id=source_id)
-            source.last_sync_status = 'failed'
-            source.last_error_message = str(e)
-            source.consecutive_failures += 1
-            source.current_task_id = None
-            source.save()
-            # Exactly at the threshold: one alert per failure streak, reset by the next successful sync.
-            if source.consecutive_failures == source.failure_alert_threshold:
-                _alert_sync_failure(source, e)
+            # AI GENERATED CODE START
+            record_sync_failure(source_id, e)
+            # AI GENERATED CODE END
         except Exception as db_err:
             logger.error(f"Failed to update source status after sync failure: {db_err}")
             
-        emit_progress(0, f"Sync failed: {str(e)}", status='failed')
+        # AI GENERATED CODE START
+        emit_progress(0, f"Sync failed: {sync_failure_reason(e)}", status='failed')
+        # AI GENERATED CODE END
 
 
-def _alert_sync_failure(source, error):
-    """Tell the tenant's admins that a source keeps failing to sync."""
-    from notifications.models import Notification, admin_recipients
+# AI GENERATED CODE START
+def record_sync_success(source):
+    """Every sync path ends here or in record_sync_failure. Writes only the status fields: a full save() put back the
+    token and settings read at the start, undoing what an admin changed during the sync."""
+    SourceConfiguration.objects.filter(id=source.id).update(
+        last_sync_status='success', last_sync_at=timezone.now(), last_error_message='',
+        consecutive_failures=0, current_task_id=None)
+    _clear_sync_failure_alerts(source.id)
+
+
+def record_sync_failure(source_id, error):
+    """last_sync_at is not touched: it stays the time of the last successful sync."""
+    SourceConfiguration.objects.filter(id=source_id).update(
+        last_sync_status='failed', last_error_message=sync_failure_reason(error),
+        consecutive_failures=F('consecutive_failures') + 1, current_task_id=None)
+    source = SourceConfiguration.objects.select_related('project__tenant').filter(id=source_id).first()
+    if source:
+        try:
+            _alert_sync_failure(source, sync_failure_reason(error))
+        except Exception:  # the failed status is saved either way
+            logger.exception(f"Sync failure alert failed for source {source_id}")
+        # The part that did arrive still counts: one refused list must not freeze the whole project's metrics.
+        try:
+            schema = source.project.tenant.schema_name
+            with schema_context(schema):
+                _fill_after_sync(source)
+            update_all_sprint_metrics.delay(schema_name=schema, project_id=source.project_id)
+        except Exception:
+            logger.exception(f"Metrics refresh after the failed sync of source {source_id} failed")
+
+
+def _fill_after_sync(source):
+    """What the metrics need from freshly synced rows. Call inside the company's schema."""
+    _backfill_pm_tech_lead(source.id)
+    # Git sources analyze PR diffs during sync; carry that AI % onto the project's work items
+    # (the OCS AI rule reads it). ponytail: board items synced earlier pick it up next sync.
+    if source.source_type in GIT_SOURCE_TYPES:
+        try:
+            rollup_pr_ai_usage(source.project_id)
+        except Exception:  # not a sync failure
+            logger.exception(f"PR AI rollup failed for source {source.id}")
+
+
+def _sync_alert_recipients(source):
+    """Elevate admins, the company's managers, and the project's PM and Tech Lead when they have an account."""
+    from data.models import WorkItem
+    from notifications.models import admin_recipients
+    from users.models import User
     tenant = source.project.tenant
-    for admin in admin_recipients(tenant):
+    company = User.objects.filter(tenant=tenant, is_active=True)
+    users = set(admin_recipients(tenant))
+    users.update(company.filter(Q(is_manager=True) | Q(role__role_name__iexact='manager')))
+    with schema_context(tenant.schema_name):
+        items = WorkItem.objects.filter(source_config_id__in=list(source.project.sources.values_list('id', flat=True)))
+        for role in ('pm', 'tech_lead'):
+            name, email = f'{role}_name', f'{role}_email'
+            # Same person the backfill below takes: the one on the latest updated item.
+            person = items.filter(Q(**{f'{name}__gt': ''}) | Q(**{f'{email}__gt': ''})).order_by('-updated_at').values(name, email).first()
+            if not person:
+                continue
+            found = list(company.filter(email__iexact=person[email])) if person[email] else []
+            if not found and person[name]:
+                found = [u for u in company if u.get_full_name().strip().lower() == person[name].strip().lower()]
+            if len(found) == 1:  # two people with one name: do not guess
+                users.update(found)
+    return users
+
+
+def _alert_sync_failure(source, reason):
+    """One alert per failure streak, on its first failure. A streak lasts until the next successful sync."""
+    from notifications.models import Notification
+    sent = Notification.objects.filter(notification_type=Notification.TYPE_ETL_FAILURE, data__source_id=source.id)
+    if source.last_sync_at:
+        sent = sent.filter(created_at__gt=source.last_sync_at)
+    if sent.exists():
+        return
+    failed_at = timezone.now()
+    for user in _sync_alert_recipients(source):
         Notification.objects.create(
-            user=admin,
-            tenant=tenant,
+            user=user,
+            tenant=source.project.tenant,
             notification_type=Notification.TYPE_ETL_FAILURE,
-            title=f"Sync failing: {source.name}",
-            message=(f"{source.name} ({source.source_type}) in project {source.project.name} has failed "
-                     f"{source.consecutive_failures} syncs in a row. Last error: {str(error)[:300]}"),
-            data={'source_id': source.id, 'project_id': source.project_id,
-                  'consecutive_failures': source.consecutive_failures},
+            title=f"Sync failed: {source.project.name} - {source.name}"[:255],
+            message=(f"Project: {source.project.name}\nSource: {source.name} ({source.get_source_type_display()})\n"
+                     f"Reason: {reason}\nFailed at: {timezone.localtime(failed_at):%d %b %Y, %I:%M %p}"),
+            data={'source_id': source.id, 'project_id': source.project_id, 'project_name': source.project.name,
+                  'source_name': source.name, 'reason': reason, 'failed_at': failed_at.isoformat()},
         )
+# AI GENERATED CODE END
 
 
 def _clear_sync_failure_alerts(source_id):

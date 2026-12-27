@@ -380,7 +380,9 @@ class DeveloperMetrics(models.Model):
     coverage_avg_percent = models.FloatField(null=True, blank=True)
     
     # DMT
-    dmt_compliance_rate = models.FloatField(default=0)
+    # AI GENERATED CODE START
+    dmt_compliance_rate = models.FloatField(null=True, blank=True)  # null = nothing to score in this sprint
+    # AI GENERATED CODE END
     ai_usage_percent = models.FloatField(default=0)     # Subjective (Custom)
     code_ai_usage_percent = models.FloatField(default=0) # Objective (PR Analyzed)
     

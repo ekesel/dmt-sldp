@@ -27,6 +27,9 @@ class IdentityResolutionMetricsTest(TenantTestCase):
         # Ensure we have a valid sprint range
         self.sprint = Sprint.objects.create(
             external_id='S1', 
+            # AI GENERATED CODE START
+            source_config_id=self.source.id,
+            # AI GENERATED CODE END
             name='Sprint 1', 
             start_date=now - timezone.timedelta(days=7), 
             end_date=now + timezone.timedelta(days=7), 
@@ -88,6 +91,11 @@ class IdentityResolutionMetricsTest(TenantTestCase):
 
     def test_view_resolves_alias_to_canonical(self):
         """Verify that querying metrics for an alias returns the canonical data."""
+        # AI GENERATED CODE START
+        # All Projects shows completed sprints only.
+        self.sprint.end_date = timezone.now() - timezone.timedelta(days=1)
+        self.sprint.save()
+        # AI GENERATED CODE END
         # Populate metrics first
         MetricService.populate_developer_metrics(self.sprint.id)
         
