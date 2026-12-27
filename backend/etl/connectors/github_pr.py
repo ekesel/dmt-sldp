@@ -1,14 +1,22 @@
 from typing import Dict, Any, List, Optional, Callable
 import requests
 import logging
-from ..base import BaseConnector
+# AI GENERATED CODE START
+from ..base import BaseConnector, SyncError
+# AI GENERATED CODE END
 from django.utils import timezone
-from datetime import datetime
+# AI GENERATED CODE START
+from datetime import datetime, timedelta
+# AI GENERATED CODE END
 from data.models import PullRequest, PullRequestReviewer, Commit
 from users.resolver import UserResolver
 from etl.analyzers.pr_diff import PRDiffAnalyzer
 
 logger = logging.getLogger(__name__)
+
+# AI GENERATED CODE START
+COMMIT_HISTORY_DAYS = 180  # same window as the Azure DevOps connector
+# AI GENERATED CODE END
 
 class GitHubPRConnector(BaseConnector):
     """
@@ -57,7 +65,9 @@ class GitHubPRConnector(BaseConnector):
         repos = self.config.get('repos', [])
         if not repos:
             logger.warning(f"No GitHub repos configured for source_id {source_id}")
-            return {'item_count': 0}
+            # AI GENERATED CODE START
+            raise SyncError('no_repo')  # nothing was read, not even the token was checked
+            # AI GENERATED CODE END
 
         headers = self._get_auth_header()
         total_repos = len(repos)
@@ -70,6 +80,9 @@ class GitHubPRConnector(BaseConnector):
             item_count += self._sync_pull_requests(repo, source_id, headers)
             self._sync_commits(repo, source_id, headers)
 
+        # AI GENERATED CODE START
+        self._finish_sync()
+        # AI GENERATED CODE END
         return {'item_count': item_count}
 
     def _parse_date(self, date_str: Optional[str]) -> Optional[datetime]:
@@ -82,25 +95,41 @@ class GitHubPRConnector(BaseConnector):
             logger.warning(f"Could not parse GitHub date: {date_str}")
             return None
 
+    # AI GENERATED CODE START
+    def _get_all_pages(self, url: str, headers: Dict, updated_since: Optional[str] = None) -> List[Dict]:
+        """
+        Every item of a GitHub list URL (which already has a query string), 100 per page.
+        updated_since: for lists sorted by last update, newest first: stop at the page that reaches this time.
+        """
+        items, page = [], 1
+        while True:
+            resp = self._fetch(f"{url}&per_page=100&page={page}", headers=headers, ok=(409,))  # 409: empty repository
+            if resp.status_code != 200:
+                # Keep the pages we have; the next sync asks for the whole window again.
+                logger.warning(f"Failed to fetch page {page} of {url}: {resp.status_code}")
+                return items
+            batch = resp.json()
+            items.extend(batch)
+            if len(batch) < 100 or (updated_since and batch[-1]['updated_at'] < updated_since):
+                return items
+            page += 1
+    # AI GENERATED CODE END
+
     def _sync_commits(self, repo: str, source_id: int, headers: Dict):
         """
         Fetch commits for a specific repository.
         """
-        url = f"{self.api_base}/repos/{repo}/commits?per_page=100"
-        resp = requests.get(url, headers=headers)
-        
-        if resp.status_code != 200:
-            logger.warning(f"Failed to fetch commits for {repo}: {resp.status_code}")
-            return
-            
-        commits = resp.json()
-        for c in commits:
+        # AI GENERATED CODE START
+        since = (timezone.now() - timedelta(days=COMMIT_HISTORY_DAYS)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        for c in self._get_all_pages(f"{self.api_base}/repos/{repo}/commits?since={since}", headers):
             sha = c.get('sha')
             commit_data = c.get('commit', {})
-            author_data = commit_data.get('author', {})
-            
-            email = self.identity_resolver.resolve(author_data.get('email'))
-            name = author_data.get('name')
+            author_data = commit_data.get('author') or {}
+
+            # Empty, not null: one commit without an author must not stop the sync.
+            email = self.identity_resolver.resolve(author_data.get('email')) or ''
+            name = author_data.get('name') or ''
+            # AI GENERATED CODE END
             message = commit_data.get('message', '')
             date_str = author_data.get('date')
             
@@ -129,15 +158,14 @@ class GitHubPRConnector(BaseConnector):
         """
         Fetch PRs, Diffs, and Reviews for a repository.
         """
-        # Fetch 100 most recently updated PRs (open and closed)
-        url = f"{self.api_base}/repos/{repo}/pulls?state=all&per_page=100&sort=updated&direction=desc"
-        resp = requests.get(url, headers=headers)
-        
-        if resp.status_code != 200:
-            logger.warning(f"Failed to fetch PRs for {repo}: {resp.status_code}")
-            return 0
-            
-        prs = resp.json()
+        # AI GENERATED CODE START
+        # Every PR (open and closed) updated in the window; the pulls API has no `since`, so stop by date.
+        # ponytail: 2-3 API calls per PR on every sync (GitHub allows 5000 an hour). If big repos hit that,
+        # skip PRs whose updated_at has not changed.
+        since = (timezone.now() - timedelta(days=COMMIT_HISTORY_DAYS)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        prs = self._get_all_pages(
+            f"{self.api_base}/repos/{repo}/pulls?state=all&sort=updated&direction=desc", headers, updated_since=since)
+        # AI GENERATED CODE END
         count = 0
         
         for pr in prs:
@@ -148,8 +176,10 @@ class GitHubPRConnector(BaseConnector):
             is_merged = pr.get('merged_at') is not None
             pr_status = 'completed' if is_merged else ('abandoned' if state == 'closed' else 'active')
             
-            user = pr.get('user', {})
-            email = self.identity_resolver.resolve(user.get('login')) # GitHub often hides emails, login is fallback
+            # AI GENERATED CODE START
+            # GitHub often hides emails, login is fallback. A deleted account has no user: empty, not null.
+            email = self.identity_resolver.resolve((pr.get('user') or {}).get('login')) or ''
+            # AI GENERATED CODE END
             resolved_author = UserResolver.resolve_by_identity('github', email)
             
             created_at = self._parse_date(pr.get('created_at')) or timezone.now()
@@ -161,7 +191,11 @@ class GitHubPRConnector(BaseConnector):
             pr_url = pr.get('html_url', '')
             
             # Skip diff fetch if already analyzed — only run for new/unanalyzed PRs
-            existing_pr = PullRequest.objects.filter(external_id=pr_id, source_config_id=source_id).first()
+            # AI GENERATED CODE START
+            # PR numbers repeat across repos: without the repo, PR 7 of one took the AI % of PR 7 of another.
+            existing_pr = PullRequest.objects.filter(
+                external_id=pr_id, source_config_id=source_id, repository_name=repo).first()
+            # AI GENERATED CODE END
             if existing_pr and existing_pr.ai_code_percent is not None:
                 ai_data = {
                     'ai_lines': existing_pr.ai_generated_lines,
@@ -173,9 +207,15 @@ class GitHubPRConnector(BaseConnector):
                 ai_data = {'ai_lines': 0, 'total_lines': 0, 'percent': 0.0}
                 if diff_url:
                     diff_headers = {**headers, 'Accept': 'application/vnd.github.v3.diff'}
-                    diff_resp = requests.get(diff_url, headers=diff_headers)
-                    if diff_resp.status_code == 200:
-                        ai_data = PRDiffAnalyzer.calculate_ai_usage(diff_resp.text)
+                    # AI GENERATED CODE START
+                    try:
+                        # GitHub refuses very big diffs (406, sometimes 5xx): normal, those stay at 0%.
+                        diff_resp = self._fetch(diff_url, headers=diff_headers, ok=(404, 406, 500, 502, 503))
+                        if diff_resp.status_code == 200:
+                            ai_data = PRDiffAnalyzer.calculate_ai_usage(diff_resp.text)
+                    except requests.RequestException:  # noted by _fetch; no AI % saved, so the next sync tries again
+                        ai_data = {'ai_lines': None, 'total_lines': None, 'percent': None}
+                    # AI GENERATED CODE END
 
             pr_obj, created = PullRequest.objects.update_or_create(
                 external_id=pr_id,
@@ -210,11 +250,10 @@ class GitHubPRConnector(BaseConnector):
         """
         Fetch commits for a specific PR and store them in the Commit model.
         """
-        url = f"{self.api_base}/repos/{repo}/pulls/{pr_number}/commits"
-        resp = requests.get(url, headers=headers)
-        
-        if resp.status_code == 200:
-            commits = resp.json()
+        # AI GENERATED CODE START
+        commits = self._get_all_pages(f"{self.api_base}/repos/{repo}/pulls/{pr_number}/commits?", headers)
+        if commits:
+            # AI GENERATED CODE END
             for c in commits:
                 sha = c.get('sha')
                 if not sha: continue
@@ -250,17 +289,31 @@ class GitHubPRConnector(BaseConnector):
         """
         Fetch reviews for a specific PR.
         """
-        url = f"{self.api_base}/repos/{repo}/pulls/{pr_number}/reviews"
-        resp = requests.get(url, headers=headers)
+        # AI GENERATED CODE START
+        url = f"{self.api_base}/repos/{repo}/pulls/{pr_number}/reviews?per_page=100"
+        # AI GENERATED CODE END
+        # AI GENERATED CODE START
+        resp = self._fetch(url, headers=headers)
+        # AI GENERATED CODE END
         
         if resp.status_code == 200:
-            reviews = resp.json()
-            for review in reviews:
-                user = review.get('user', {})
-                rev_email = self.identity_resolver.resolve(user.get('login')) # Fallback to login
-                if not rev_email:
+            # AI GENERATED CODE START
+            # GitHub sends every review, oldest first, but we store one per reviewer: the latest real one
+            # (approved / changes requested / dismissed). A comment is kept only if there is nothing else,
+            # else a comment after an approval turned the vote to 0 and the review was not counted.
+            by_reviewer = {}
+            for review in resp.json():
+                rev_email = self.identity_resolver.resolve((review.get('user') or {}).get('login'))  # Fallback to login
+                if not rev_email or review.get('state') == 'PENDING':  # PENDING = draft, not submitted yet
                     continue
-                    
+                kept = by_reviewer.get(rev_email)
+                if kept and review.get('state') == 'COMMENTED' and kept.get('state') != 'COMMENTED':
+                    continue
+                by_reviewer[rev_email] = review
+
+            for rev_email, review in by_reviewer.items():
+                user = review['user']
+                # AI GENERATED CODE END
                 rev_name = user.get('login', '')
                 state = review.get('state', '')
                 

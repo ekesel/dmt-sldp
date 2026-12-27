@@ -1,4 +1,9 @@
 from __future__ import annotations
+# AI GENERATED CODE START
+import functools
+import operator
+from django.db import transaction
+# AI GENERATED CODE END
 from ..models import WorkItem, Sprint, DailyMetric, AIInsight
 from django.db.models import Avg, Sum, Count, F, Value
 from django.db.models.functions import Coalesce
@@ -55,10 +60,15 @@ def _dt(value):
 def source_metric_rules(source_config_id):
     """
     Per-source overrides in SourceConfiguration.config_json, for boards whose PM counts differently
-    from the tool's own done category. VEDA: {"metric_done_statuses": ["Done", "Dev Approved"],
+    from the tool's own done category. VEDA: {"metric_done_statuses": ["Done"],
     "metric_item_types": ["issue"], "cycle_time_start": "created"}. Empty = default rules.
     """
     cfg = SourceConfiguration.objects.filter(id=source_config_id).values_list('config_json', flat=True).first() or {}
+    # AI GENERATED CODE START
+    # 'Dev Approved' is not done, even where a source's saved rules still list it.
+    done = [s for s in cfg.get('metric_done_statuses') or [] if s.strip().lower() != 'dev approved']
+    cfg = {**cfg, 'metric_done_statuses': done}
+    # AI GENERATED CODE END
     return {k: cfg[k] for k in ('metric_done_statuses', 'metric_item_types', 'cycle_time_start') if cfg.get(k)}
 
 
@@ -100,9 +110,52 @@ def counted_done(done_items, sprint, is_clickup):
     return done_items
 
 
+# AI GENERATED CODE START
+def main_items():
+    """
+    Items that carry velocity and compliance on the dashboard and the developer page: no epics, bugs or sub-tasks
+    (a sub-task repeats its parent's work). Jira/ADO stories sit under epics; in ClickUp any task with a parent
+    (an Epic included) is a subtask.
+    """
+    clickup = SourceConfiguration.objects.filter(source_type='clickup').values('id')
+    under_epic = Q(parent__item_type__in=['epic', 'feature', 'portfolio']) & ~Q(source_config_id__in=clickup)
+    return ((Q(parent__isnull=True) | under_epic)
+            & ~Q(item_type__in=['epic', 'feature', 'portfolio']) & ~Q(item_type__iexact='bug'))
+
+
+def done_in_sprint(work_items, sprint, rules, is_clickup):
+    """Items counted as done in the sprint: one rule for the dashboard's and each developer's velocity."""
+    if rules.get('metric_done_statuses'):
+        return apply_done_rules(work_items, rules)
+    return counted_done(work_items.filter(status_category='done'), sprint, is_clickup)
+# AI GENERATED CODE END
+
+
 # A PR counts for AI % only if its diff was really analyzed and it added code. Connectors store
 # 0% with total_changed_lines=0 when the diff fetch fails, so those must not drag the average down.
 ANALYZED_PRS = Q(ai_code_percent__isnull=False, total_changed_lines__gt=0)
+
+
+# AI GENERATED CODE START
+def activity_window(start, end, exact):
+    """
+    (from, to) for commits, PRs and reviews of a sprint. ClickUp/ADO sprint dates mean whole days (ADO sends the
+    last day as 00:00 UTC), so take full local days; otherwise the last day's work is lost. exact=True for Jira:
+    its sprints have real start/end times, and the next one can start on the day this one ends.
+    """
+    if exact:
+        return start, end
+    return (timezone.localtime(start).replace(hour=0, minute=0, second=0, microsecond=0),
+            timezone.localtime(end).replace(hour=23, minute=59, second=59, microsecond=999999))
+
+
+def email_in(field, emails):
+    """Case-insensitive `field__in`: git and GitHub keep the casing the user typed."""
+    q = Q(pk__in=[])
+    for email in filter(None, emails):
+        q |= Q(**{f'{field}__iexact': email})
+    return q
+# AI GENERATED CODE END
 
 
 class MetricService:
@@ -119,6 +172,10 @@ class MetricService:
             real = real.filter(source_config_id__in=SourceConfiguration.objects.filter(
                 project=project).values_list('id', flat=True))
         valid = {(s.end_date or s.start_date).date() for s in real if (s.end_date or s.start_date)}
+        # AI GENERATED CODE START
+        if not valid and real.exists():
+            valid = {timezone.now().date().replace(month=1, day=1)}  # undated sprint: its row moves every new year
+        # AI GENERATED CODE END
         if valid:  # never wipe rows when we cannot tell which date is current
             model.objects.filter(sprint_name=sprint_name, project=project).exclude(sprint_end_date__in=valid).delete()
 
@@ -271,10 +328,9 @@ class MetricService:
         results = []
         for project in projects:
             # 1. Base query for this sprint — exclude sub-tasks and epics/features to avoid double-counting
-            # Jira/ADO stories sit under epics; in ClickUp any task with a parent (an Epic included) is a subtask.
-            top_level = Q(parent__isnull=True) if is_clickup_sprint else Q(parent__isnull=True) | Q(parent__item_type__in=['epic', 'feature', 'portfolio'])
-            story_filter = top_level & ~Q(item_type__in=['epic', 'feature', 'portfolio']) & ~Q(item_type__iexact='bug')
-            work_items = WorkItem.objects.filter(story_filter).filter(in_sprint(sprint))
+            # AI GENERATED CODE START
+            work_items = WorkItem.objects.filter(main_items()).filter(in_sprint(sprint))
+            # AI GENERATED CODE END
             
             # Apply project and folder filtering
             if project:
@@ -341,12 +397,19 @@ class MetricService:
                               .exclude(id__in=clickup_scoped).exists())
                 # AI GENERATED CODE END
                 if not own_sprint and not all_items_qs.exists():
+                    # AI GENERATED CODE START
+                    # A row left from a source that was deleted or moved to another project: nothing of this project
+                    # is in any sprint of that name, so the dashboard was showing another project's sprint.
+                    if not (Sprint.objects.filter(name=sprint.name, source_config_id__in=source_conf_ids).exists()
+                            or WorkItem.objects.filter(Q(sprint__name=sprint.name) | Q(sprints__name=sprint.name),
+                                                       source_config_id__in=source_conf_ids).exists()):
+                        SprintMetrics.objects.filter(sprint_name=sprint.name, project=project).delete()
+                    # AI GENERATED CODE END
                     continue # Skip projects with no items of any type in this sprint
 
-            if rules.get('metric_done_statuses'):
-                completed_items = apply_done_rules(work_items, rules)
-            else:
-                completed_items = counted_done(work_items.filter(status_category='done'), sprint, is_clickup_sprint)
+            # AI GENERATED CODE START
+            completed_items = done_in_sprint(work_items, sprint, rules, is_clickup_sprint)
+            # AI GENERATED CODE END
 
             # 2. Velocity & Points
             points_stats = completed_items.aggregate(total_points=Sum('story_points'))
@@ -665,6 +728,9 @@ class MetricService:
             'api_requests_count': AuditLog.objects.count()
         }
     @staticmethod
+    # AI GENERATED CODE START
+    @transaction.atomic  # old rows are deleted first: an error, or a page opened meanwhile, must not see them gone
+    # AI GENERATED CODE END
     def populate_developer_metrics(sprint_id):
         """
         Calculate and persist metrics for each developer in a specific sprint.
@@ -695,17 +761,43 @@ class MetricService:
         # A Sprint belongs to a specific source_config, which belongs to a specific Project.
         source_config = SourceConfiguration.objects.filter(id=sprint.source_config_id).first()
         if source_config and source_config.project:
-            # Delete existing metrics for this sprint AND project before populating
-            DeveloperMetrics.objects.filter(sprint_name=sprint.name, project=source_config.project).delete()
+            # AI GENERATED CODE START
+            # Two sources of one project can both have a "Sprint 1": same end date = one row, computed over both;
+            # other end dates = separate rows, so only this date's rows (and dates no sprint has any more) go.
+            same_name = Sprint.objects.filter(
+                name=sprint.name,
+                source_config_id__in=SourceConfiguration.objects.filter(project=source_config.project).values_list('id', flat=True),
+            )
+            siblings = [sprint] + [s for s in same_name if s.id != sprint.id
+                                   and (s.end_date or s.start_date) and (s.end_date or s.start_date).date() == sprint_end.date()]
+            old_rows = DeveloperMetrics.objects.filter(sprint_name=sprint.name, project=source_config.project)
+            if any(s.end_date or s.start_date for s in same_name):
+                old_rows = old_rows.filter(sprint_end_date=sprint_end.date())
+                MetricService._drop_stale_rollups(DeveloperMetrics, sprint.name, source_config.project)
+            old_rows.delete()
+            # AI GENERATED CODE END
             projects = [source_config.project]
         else:
-            # Fallback if sprint has no source config (shouldn't happen)
-            DeveloperMetrics.objects.filter(sprint_name=sprint.name).delete()
-            projects = list(Project.objects.all())
+            # AI GENERATED CODE START
+            # No source on the sprint, or its source was deleted: only the projects that have items in it.
+            # Deleting by name alone wiped the same-named sprint ("Sprint 1") of every other project.
+            item_sources = WorkItem.objects.filter(in_sprint(sprint)).values_list('source_config_id', flat=True).distinct()
+            projects = list(Project.objects.filter(sources__id__in=list(item_sources)).distinct())
+            DeveloperMetrics.objects.filter(
+                sprint_name=sprint.name, sprint_end_date=sprint_end.date(), project__in=projects
+            ).delete()
+            siblings = [sprint]
+            # AI GENERATED CODE END
+
+        # AI GENERATED CODE START
+        source_types = dict(SourceConfiguration.objects.values_list('id', 'source_type'))
+        sprint_items = functools.reduce(operator.or_, (in_sprint(s) for s in siblings))
+        sprint_start = min([sprint_start] + [s.start_date for s in siblings if s.start_date])
+        window = activity_window(sprint_start, sprint_end, exact=all(source_types.get(s.source_config_id) == 'jira' for s in siblings))
+        # AI GENERATED CODE END
 
         tenant = Tenant.objects.filter(schema_name=connection.schema_name).first()
         inactive_emails = set(get_inactive_user_emails_expanded(tenant=tenant))
-        story_filter = (Q(parent__isnull=True) | Q(parent__item_type__in=['epic', 'feature', 'portfolio', 'story', 'task', 'issue'])) & ~Q(item_type__in=['epic', 'feature', 'portfolio']) & ~Q(item_type__iexact='bug')
 
         
         results = []
@@ -715,13 +807,17 @@ class MetricService:
             
             # 1. Collect developer emails from all work items in this sprint
             raw_emails = set(WorkItem.objects.filter(
-                in_sprint(sprint),
+                # AI GENERATED CODE START
+                sprint_items,
+                # AI GENERATED CODE END
                 source_config_id__in=source_conf_ids,
             ).values_list('assignee_email', flat=True).distinct())
 
             # Also include developers who appear as sub-task contributors
             for contrib_item in WorkItem.objects.filter(
-                in_sprint(sprint),
+                # AI GENERATED CODE START
+                sprint_items,
+                # AI GENERATED CODE END
                 source_config_id__in=source_conf_ids,
             ).exclude(assignee_contributions=[]).only('assignee_contributions'):
                 for c in (contrib_item.assignee_contributions or []):
@@ -733,28 +829,42 @@ class MetricService:
             all_project_source_ids = list(SourceConfiguration.objects.filter(project=project).values_list('id', flat=True))
             if sprint.start_date and sprint.end_date:
                 pr_authors = PullRequest.objects.filter(
+                    # AI GENERATED CODE START
+                    Q(created_at__range=window) | Q(merged_at__range=window),
+                    # AI GENERATED CODE END
                     source_config_id__in=all_project_source_ids,
-                    created_at__range=(sprint.start_date, sprint.end_date)
                 ).values_list('author_email', flat=True).distinct()
                 raw_emails.update(e for e in pr_authors if e)
 
                 pr_reviewers = PullRequestReviewer.objects.filter(
                     pull_request__source_config_id__in=all_project_source_ids,
-                    reviewed_at__range=(sprint.start_date, sprint.end_date)
+                    # AI GENERATED CODE START
+                    reviewed_at__range=window,
+                    # AI GENERATED CODE END
                 ).values_list('reviewer_email', flat=True).distinct()
                 raw_emails.update(e for e in pr_reviewers if e)
 
             # Map raw emails to canonical emails: canonical_email -> set of raw_emails
-            canonical_to_raw = {}
+            # AI GENERATED CODE START
+            # Casing differences are the same person (a second row would double their numbers).
+            by_key = {}
             for e in raw_emails:
-                if not e: continue
-                canonical = resolver.resolve(e)
-                canonical_to_raw.setdefault(canonical, set()).add(e)
+                if e:
+                    by_key.setdefault(resolver.resolve(e).lower(), set()).add(e)
+            canonical_to_raw = {}
+            for key, raws in by_key.items():
+                names = {resolver.resolve(e) for e in raws}
+                mapped = {resolver.resolve(e) for e in raws if resolver.resolve(e) != e}
+                canonical = min(mapped) if mapped else (names.pop() if len(names) == 1 else key)
+                canonical_to_raw[canonical] = raws
+            # AI GENERATED CODE END
 
             for canonical_email, raw_aliases_list in canonical_to_raw.items():
                 aliases = list(set(raw_aliases_list) | set(resolver.all_aliases(canonical_email)))
-                if canonical_email in inactive_emails:
+                # AI GENERATED CODE START
+                if canonical_email.lower() in inactive_emails:
                     continue
+                # AI GENERATED CODE END
                 
                 # Apply project and folder filtering
                 sources = SourceConfiguration.objects.filter(project=project)
@@ -767,7 +877,9 @@ class MetricService:
 
                 base_work_items = WorkItem.objects.filter(
                     contrib_filter,
-                    in_sprint(sprint),
+                    # AI GENERATED CODE START
+                    sprint_items,
+                    # AI GENERATED CODE END
                     source_config_id__in=source_conf_ids,
                 )
                 # AI GENERATED CODE START
@@ -777,10 +889,12 @@ class MetricService:
                 for email in aliases:
                     bug_filter |= Q(raw_source_data__assignees__contains=[{'email': email}])
                 dev_bugs = WorkItem.objects.filter(
-                    bug_filter, RESOLVED_BUGS, in_sprint(sprint), source_config_id__in=source_conf_ids,
+                    bug_filter, RESOLVED_BUGS, sprint_items, source_config_id__in=source_conf_ids,
                 )
                 # AI GENERATED CODE END
-                dev_work_items = base_work_items.filter(story_filter)
+                # AI GENERATED CODE START
+                dev_work_items = base_work_items.filter(main_items())
+                # AI GENERATED CODE END
                 
                 # Active Folder Filtering
                 filters = Q()
@@ -850,45 +964,61 @@ class MetricService:
 
                 all_project_source_ids = list(SourceConfiguration.objects.filter(project=project).values_list('id', flat=True))
 
-                pr_filter = Q(
+                # AI GENERATED CODE START
+                author_prs = PullRequest.objects.filter(
+                    email_in('author_email', all_known_aliases) | email_in('resolved_author__email', all_known_aliases),
                     source_config_id__in=all_project_source_ids,
-                    created_at__lte=sprint_end
-                ) & (Q(author_email__in=all_known_aliases) | Q(resolved_author__email__in=all_known_aliases))
-                if sprint_start:
-                    pr_filter &= Q(created_at__gte=sprint_start)
-
-                dev_prs = PullRequest.objects.filter(pr_filter)
+                )
+                dev_prs = author_prs.filter(created_at__range=window)
+                # AI GENERATED CODE END
 
                 # Calculate stats — use contribution SP for multi-assignee items
-                completed_items = list(counted_done(dev_work_items.filter(status_category='done'), sprint,
-                                                   bool(source_config and source_config.source_type == 'clickup')))
+                # AI GENERATED CODE START
+                # Each same-name sprint by its own tool's rules; keyed by id so an item in both counts once.
+                completed_items = list({
+                    wi.id: wi for s in siblings
+                    for wi in done_in_sprint(dev_work_items.filter(in_sprint(s)), s, source_metric_rules(s.source_config_id),
+                                             source_types.get(s.source_config_id) == 'clickup')
+                }.values())
+                # AI GENERATED CODE END
                 points = 0
                 items_count = len(completed_items)
+                # AI GENERATED CODE START
+                me = canonical_email.lower()
                 for wi in completed_items:
-                    if wi.assignee_contributions:
-                        contrib = next(
-                            (c for c in wi.assignee_contributions
-                             if resolver.resolve(c.get('email', '')) == canonical_email),
-                            None,
-                        )
-                        points += (contrib.get('story_points') or 0) if contrib else (wi.story_points or 0)
-                    else:
+                    shares = wi.assignee_contributions or []
+                    total = sum(c.get('story_points') or 0 for c in shares)
+                    if total:
+                        # The item's own points (what the dashboard counts), split in proportion to the shares:
+                        # those can hold sub-task points that add up to something else.
+                        mine = sum(c.get('story_points') or 0 for c in shares
+                                   if (resolver.resolve(c.get('email') or '') or '').lower() == me)
+                        points += (wi.story_points or 0) * mine / total
+                    elif (resolver.resolve(wi.assignee_email or '') or '').lower() == me:
                         points += wi.story_points or 0
-                
+                # AI GENERATED CODE END
+
                 # DMT Compliance (Standardized to ALL work items)
                 total_compliance_target = dev_work_items.count()
                 compliant_count = dev_work_items.filter(dmt_compliant=True).count()
-                compliance_rate = (compliant_count / total_compliance_target * 100) if total_compliance_target > 0 else 0
+                # AI GENERATED CODE START
+                # No countable items (e.g. only bugs): no score, not 0%.
+                compliance_rate = round(compliant_count / total_compliance_target * 100, 2) if total_compliance_target > 0 else None
+                # AI GENERATED CODE END
                 
                 # Quality
                 # AI GENERATED CODE START
                 # Same sprint rules as the dashboard Bugs KPI (populate_sprint_metrics).
-                sprint_type = source_config.source_type if source_config else None
-                if sprint_type == 'jira':
-                    dev_bugs = dev_bugs.filter(resolved_in_sprint(sprint))
-                else:
-                    dev_bugs = counted_done(dev_bugs, sprint, sprint_type == 'clickup')
-                defects = dev_bugs.distinct().count()
+                bug_ids = set()
+                for s in siblings:
+                    s_type = source_types.get(s.source_config_id)
+                    s_bugs = dev_bugs.filter(in_sprint(s))
+                    if s_type == 'jira':
+                        s_bugs = s_bugs.filter(resolved_in_sprint(s))
+                    else:
+                        s_bugs = counted_done(s_bugs, s, s_type == 'clickup')
+                    bug_ids.update(s_bugs.values_list('id', flat=True))
+                defects = len(bug_ids)
                 # AI GENERATED CODE END
                 avg_coverage = dev_work_items.aggregate(avg=Avg('coverage_percent'))['avg']
                 # AI GENERATED CODE START
@@ -931,21 +1061,32 @@ class MetricService:
                 
                 # Code Activity
                 prs_authored = dev_prs.count()
-                prs_merged = dev_prs.filter(merged_at__isnull=False).count()
+                # AI GENERATED CODE START
+                # By merge date: a PR opened last sprint and merged in this one belongs here.
+                prs_merged = author_prs.filter(merged_at__range=window).count()
+                # AI GENERATED CODE END
 
                 # Fetch reviews done by this developer in this sprint (vote != 0 = actually reviewed)
                 prs_reviewed = PullRequestReviewer.objects.filter(
-                    reviewer_email__in=all_known_aliases,
+                    # AI GENERATED CODE START
+                    email_in('reviewer_email', all_known_aliases),
+                    # AI GENERATED CODE END
                     pull_request__source_config_id__in=all_project_source_ids,
-                    reviewed_at__range=(sprint_start, sprint_end),
-                ).exclude(vote=0).count() if sprint_start else 0
+                    # AI GENERATED CODE START
+                    reviewed_at__range=window,
+                    # AI GENERATED CODE END
+                ).exclude(vote=0).count()
 
                 # Fetch commits by this developer in this sprint
                 commits_count = Commit.objects.filter(
-                    author_email__in=all_known_aliases,
+                    # AI GENERATED CODE START
+                    email_in('author_email', all_known_aliases),
+                    # AI GENERATED CODE END
                     source_config_id__in=all_project_source_ids,
-                    committed_at__range=(sprint_start, sprint_end)
-                ).count() if sprint_start else 0
+                    # AI GENERATED CODE START
+                    committed_at__range=window,
+                    # AI GENERATED CODE END
+                ).count()
 
                 # Average Review Time integration could be added here later.
 
@@ -960,7 +1101,9 @@ class MetricService:
                 elif mapping and mapping.canonical_name:
                     dev_name = mapping.canonical_name
                 else:
-                    dev_name = dev_work_items.order_by('-updated_at').values_list('assignee_name', flat=True).first() or canonical_email
+                    # AI GENERATED CODE START
+                    dev_name = base_work_items.filter(assignee_email__in=aliases).order_by('-updated_at').values_list('assignee_name', flat=True).first() or canonical_email
+                    # AI GENERATED CODE END
 
                 metric_obj, created = DeveloperMetrics.objects.update_or_create(
                     developer_email=canonical_email,
@@ -980,7 +1123,9 @@ class MetricService:
                         'coverage_avg_percent': avg_coverage,
                         'ai_usage_percent': avg_ai_usage,
                         'code_ai_usage_percent': avg_code_ai,
-                        'dmt_compliance_rate': round(compliance_rate, 2),
+                        # AI GENERATED CODE START
+                        'dmt_compliance_rate': compliance_rate,
+                        # AI GENERATED CODE END
                     }
                 )
                 results.append(metric_obj)
@@ -1046,7 +1191,9 @@ class MetricService:
             if title == 'Velocity King':
                 reason = f"Velocity King with {round(stats['total_points'], 1)} story points completed this period."
             elif title == 'Quality Champion':
-                reason = f"Quality Champion with {round(stats['avg_compliance'], 1)}% DMT compliance rate."
+                # AI GENERATED CODE START
+                reason = f"Quality Champion with {round(stats['avg_compliance'] or 0, 1)}% DMT compliance rate."
+                # AI GENERATED CODE END
             elif title == 'Top Reviewer':
                 reason = f"Top Reviewer with {stats['total_reviews']} pull requests reviewed."
             elif title == 'AI Specialist':

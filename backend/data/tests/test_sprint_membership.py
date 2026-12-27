@@ -45,7 +45,9 @@ class SprintMembershipRollupTest(TenantTestCase):
         item('rolled-over', s33, 2, at(6, 15), members=[s29])  # bulk-closed in 33: ClickUp counts it in both lists
         epic = WorkItem.objects.create(external_id='epic', source_config_id=src.id, sprint=s29, item_type='epic', title='epic',
                                        status='open', status_category='todo', created_at=at(4, 1), updated_at=at(4, 1))
-        item('epic-child', s29, 4, at(4, 20))  # a ClickUp subtask of an Epic: not a team story, still dev credit
+        # AI GENERATED CODE START
+        item('epic-child', s29, 4, at(4, 20))  # a ClickUp subtask of an Epic: counted on neither page
+        # AI GENERATED CODE END
         WorkItem.objects.filter(external_id='epic-child').update(parent=epic)
 
         for s in (s29, s33):
@@ -54,7 +56,9 @@ class SprintMembershipRollupTest(TenantTestCase):
 
         self.assertEqual(SprintMetrics.objects.get(sprint_name='Sprint 29', project=project).total_story_points_completed, 23)
         self.assertEqual(SprintMetrics.objects.get(sprint_name='Sprint 33', project=project).total_story_points_completed, 2)
-        self.assertEqual(DeveloperMetrics.objects.get(sprint_name='Sprint 29', project=project).story_points_completed, 27)
+        # AI GENERATED CODE START
+        self.assertEqual(DeveloperMetrics.objects.get(sprint_name='Sprint 29', project=project).story_points_completed, 23)
+        # AI GENERATED CODE END
         self.assertEqual(DeveloperMetrics.objects.get(sprint_name='Sprint 33', project=project).story_points_completed, 2)
 
     def test_closed_counts_when_it_is_the_only_done_status(self):

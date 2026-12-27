@@ -12,6 +12,9 @@ from data.views import (
     AssigneeDistributionView, AIInsightRefreshView, WorkloadWarningsView
 )
 from django.conf.urls.static import static
+# AI GENERATED CODE START
+from data.views import DeveloperTrendsView
+# AI GENERATED CODE END
 from data.sprint_comparison_views import SprintComparisonView
 from data.company_baseline_views import CompanyBaselineView
 from data.leaderboard_views import LeaderboardView
@@ -78,6 +81,9 @@ urlpatterns = [
     # Developers
     path('api/developers/', DeveloperListView.as_view(), name='developer_list'),
     path('api/developers/<str:id>/metrics/', DeveloperMetricsView.as_view(), name='developer_metrics'),
+    # AI GENERATED CODE START
+    path('api/developers/<str:id>/trends/', DeveloperTrendsView.as_view(), name='developer_trends'),
+    # AI GENERATED CODE END
     path('api/developers/<str:id>/comparison/', DeveloperComparisonView.as_view(), name='developer_comparison'),
     path('api/me/metrics/', DeveloperMetricsView.as_view(), name='my_metrics'), # Needs filtering logic adjustment in view if used
 

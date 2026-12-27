@@ -1,3 +1,7 @@
+# AI GENERATED CODE START
+from django.db import connection
+from django.db.models import Q
+# AI GENERATED CODE END
 from rest_framework import viewsets, permissions
 from .models import Project, SourceConfiguration
 from .serializers import ProjectSerializer, SourceConfigurationSerializer
@@ -39,6 +43,34 @@ class ProjectViewSet(viewsets.ModelViewSet):
                 return Project.objects.none()
         
         return queryset
+
+    # AI GENERATED CODE START
+    @action(detail=False, methods=['get'], url_path='sync-status')
+    def sync_status(self, request):
+        """
+        For the "outdated data" banner: active sources whose data is not from a successful latest sync.
+        ?project_id= limits it to one project. last_successful_sync at the top is the oldest one (null = never).
+        """
+        projects = self.get_queryset().filter(is_active=True)
+        if connection.schema_name != 'public':  # a platform admin inside one company sees that company only
+            projects = projects.filter(tenant__schema_name=connection.schema_name)
+        project_id = request.query_params.get('project_id', '')
+        if project_id.isdecimal():
+            projects = projects.filter(id=project_id)
+        # consecutive_failures: during a retry the status is in_progress but the data is still old.
+        failing = SourceConfiguration.objects.filter(
+            Q(last_sync_status='failed') | Q(consecutive_failures__gt=0), project__in=projects, is_active=True
+        ).select_related('project').order_by('project__name', 'name')
+        times = [s.last_sync_at for s in failing]
+        return Response({
+            'outdated': bool(times),
+            'last_successful_sync': min(times) if times and all(times) else None,
+            'sources': [{
+                'project_id': s.project_id, 'project_name': s.project.name, 'source_id': s.id, 'source_name': s.name,
+                'source_type': s.source_type, 'last_successful_sync': s.last_sync_at,
+            } for s in failing],
+        })
+    # AI GENERATED CODE END
 
     def perform_create(self, serializer):
         

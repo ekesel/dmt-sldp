@@ -85,15 +85,18 @@ class NotificationTypeRulesTest(TenantTestCase):
                                          is_staff=True)
         project = Project.objects.create(tenant=self.tenant, name='P', key='P')
         src = SourceConfiguration.objects.create(project=project, source_type='jira', name='J',
-                                                 base_url='https://j.test', failure_alert_threshold=2)
+                                                 base_url='https://j.test')
         broken = mock.Mock(**{'sync.side_effect': RuntimeError('401 token expired')})
         with mock.patch('configuration.tasks.get_channel_layer'), \
+                mock.patch('configuration.tasks.update_all_sprint_metrics'), \
                 mock.patch('configuration.tasks.ConnectorFactory.get_connector', return_value=broken):
             for _ in range(3):
                 perform_sync_task.apply(args=[src.id])
         alerts = Notification.objects.filter(notification_type='etl_failure')
-        self.assertEqual(list(alerts.values_list('user_id', flat=True)), [admin.id])   # at threshold, once
-        self.assertIn('401 token expired', alerts.get().message)
+        self.assertEqual(list(alerts.values_list('user_id', flat=True)), [admin.id])   # on the first failure, once
+        # AI GENERATED CODE START
+        self.assertNotIn('401 token expired', alerts.get().message)  # never the raw error
+        # AI GENERATED CODE END
 
         ok = mock.Mock(**{'sync.return_value': {'item_count': 0}})
         with mock.patch('configuration.tasks.get_channel_layer'), \

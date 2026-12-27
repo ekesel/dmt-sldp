@@ -6,6 +6,9 @@ from .models import Sprint, WorkItem, PullRequest, PullRequestStatus, TaskLog
 from configuration.models import SourceConfiguration
 from users.services import IdentityService
 from etl.factory import ConnectorFactory
+# AI GENERATED CODE START
+from etl.base import sync_failure_reason
+# AI GENERATED CODE END
 from .signals import data_sync_completed
 from core.telemetry.models import DataSyncPayload
 from core.celery_utils import tenant_aware_task
@@ -39,7 +42,9 @@ def sync_tenant_data(source_id, schema_name=None):
         full_config = {
             **(source.config_json or {}),
             'base_url': source.base_url,
-            'api_key': source.api_key,
+            # AI GENERATED CODE START
+            'api_token': source.api_key,  # not 'api_key': an old api_token left in config_json would win
+            # AI GENERATED CODE END
             'username': source.username,
         }
         # Use common factory
@@ -49,10 +54,11 @@ def sync_tenant_data(source_id, schema_name=None):
         # The connector's sync method handles internal normalization and persistence.
         stats = connector.sync(source.project.tenant.id, source.id)
         
-        # 2. Update last sync timestamp
-        source.last_sync_at = timezone.now()
-        source.last_sync_status = 'success'
-        source.save()
+        # AI GENERATED CODE START
+        # 2. Update sync status
+        from configuration.tasks import record_sync_success  # here: configuration.tasks imports this module
+        record_sync_success(source)
+        # AI GENERATED CODE END
         
         # Signal completion with typed payload
         data_sync_completed.send(
@@ -76,6 +82,10 @@ def sync_tenant_data(source_id, schema_name=None):
         return f"Successfully synced {source.name}. Processed {stats.get('item_count', 0)} items."
         
     except Exception as e:
+        # AI GENERATED CODE START
+        from configuration.tasks import record_sync_failure
+        record_sync_failure(source.id, e)
+        # AI GENERATED CODE END
         # Signal failure with typed payload
         data_sync_completed.send(
             sender=sync_tenant_data,
@@ -86,7 +96,9 @@ def sync_tenant_data(source_id, schema_name=None):
             )
         )
         log.status = 'failed'
-        log.error_message = str(e)
+        # AI GENERATED CODE START
+        log.error_message = sync_failure_reason(e)
+        # AI GENERATED CODE END
         raise e
     finally:
         end_time = timezone.now()
@@ -338,7 +350,9 @@ def analyze_pr_ai_usage(source_id, schema_name=None):
         full_config = {
             **(source.config_json or {}),
             'base_url': source.base_url,
-            'api_key': source.api_key,
+            # AI GENERATED CODE START
+            'api_token': source.api_key,  # not 'api_key': an old api_token left in config_json would win
+            # AI GENERATED CODE END
             'username': source.username,
         }
         
@@ -370,7 +384,9 @@ def analyze_pr_ai_usage(source_id, schema_name=None):
         
     except Exception as e:
         log.status = 'failed'
-        log.error_message = str(e)
+        # AI GENERATED CODE START
+        log.error_message = sync_failure_reason(e)  # shown in the Admin Portal
+        # AI GENERATED CODE END
         raise e
     finally:
         end_time = timezone.now()
