@@ -4,6 +4,7 @@ import base64
 import re
 # AI GENERATED CODE START
 from ..base import BaseConnector, SyncError
+from data.analytics.velocity import effort_fields
 # AI GENERATED CODE END
 from data.models import WorkItem, Sprint
 from django.utils import timezone
@@ -184,7 +185,10 @@ class JiraConnector(BaseConnector):
                 'parent',             # Get subtask parent relationship fields
                 'customfield_10016',  # Standard Story Points field fallback
                 'customfield_10020',  # Standard Sprint field fallback
-                'customfield_10403'   # Standard AI Usage (%) field fallback
+                'customfield_10403',  # Standard AI Usage (%) field fallback
+                # AI GENERATED CODE START
+                'timeoriginalestimate', 'timespent', 'duedate',  # planned effort (data/analytics/velocity.py)
+                # AI GENERATED CODE END
             ]
             for custom_field_key in [
                 'pr_link_id', 'ac_quality_id', 'reviewer_dmt_signoff_id', 
@@ -601,6 +605,9 @@ class JiraConnector(BaseConnector):
             'started_at': started_at,
             'resolved_at': resolved_at,
             'raw_source_data': issue,
+            # AI GENERATED CODE START
+            **effort_fields('jira', issue, self.config),
+            # AI GENERATED CODE END
         }
 
         # Run non-blocking compliance check

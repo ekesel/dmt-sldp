@@ -136,6 +136,17 @@ class WorkItem(SoftDeleteMixin, models.Model):
         choices=[('self', 'Self'), ('subtask', 'Sub-task'), ('sub_subtask', 'Sub-sub-task')]
     )
 
+    # AI GENERATED CODE START
+    # Planned effort for individual velocity (data/analytics/velocity.py): the tool's estimate and planned dates, in hours
+    # and IST calendar days. Null = the tool sent nothing. dev_approved_at: when the item reached the source's
+    # approved status (filled by the velocity work, not yet by the connectors).
+    original_estimate_hours = models.FloatField(null=True, blank=True)
+    time_spent_hours = models.FloatField(null=True, blank=True)
+    planned_start_date = models.DateField(null=True, blank=True)
+    planned_end_date = models.DateField(null=True, blank=True)
+    dev_approved_at = models.DateTimeField(null=True, blank=True)
+    # AI GENERATED CODE END
+
     created_in_system_at = models.DateTimeField(auto_now_add=True)
     updated_in_system_at = models.DateTimeField(auto_now=True)
 

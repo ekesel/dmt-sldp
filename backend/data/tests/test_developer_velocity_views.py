@@ -181,12 +181,12 @@ class DeveloperVelocityViewsTest(TenantTestCase):
 
         card, *rows = self.metrics(self.alice, project_id='all').data
         self.assertEqual([(r['project_name'], r['sprint_name']) for r in rows], [('Q', 'QX'), ('P', 'S2'), ('P', 'S1')])
-        # P: (5 + 8) / 2 = 6.5, Q: 20 -> mean of the projects, as on the dashboard (not 33 / 3)
-        self.assertEqual((card['story_points_completed'], card['commits_count'], card['dmt_compliance_rate']), (13.2, 2, 40))
+        # P: (5 + 8) / 2 = 6.5, Q: 20 -> projects added up (effort velocity, Dec 2026), not 33 / 3
+        self.assertEqual((card['story_points_completed'], card['commits_count'], card['dmt_compliance_rate']), (26.5, 2, 40))
         self.assertEqual((card['project_names'], card['is_summary']), (['P', 'Q'], True))
         self.assertIn('workload', card)
         data = self.comparison(self.alice, project_id='all').data
-        self.assertEqual(data['velocity'], {'you': 13.25, 'team_avg': 10.25})  # P: (5 + 6) / 2, Q: 15
+        self.assertEqual(data['velocity'], {'you': 26.5, 'team_avg': 20.5})  # P: (5 + 6) / 2 + Q: 15
         self.assertEqual(data['compliance'], {'you': 40, 'team_avg': 25})      # 10 of 40 items
         rows = self.metrics(self.alice, project_id='all', limit=1).data[1:]
         self.assertEqual([r['sprint_name'] for r in rows], ['QX', 'S2'])
