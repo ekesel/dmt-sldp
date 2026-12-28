@@ -24,6 +24,7 @@ import { developers, Developer } from "@dmt/api";
 import { useRouter } from "next/navigation";
 import { TrendingChart } from "../../../../components/charts/TrendingChart";
 import { SprintSelector } from "../../../../components/SprintSelector";
+import type { Sprint } from "../../../../components/SprintSelector";
 import { HelpSidebar } from "../../../../components/HelpSidebar";
 
 function getWorkloadStatusBadge(status?: string | null) {
@@ -54,9 +55,10 @@ export default function DeveloperDetailsPage({
   const [developer, setDeveloper] = useState<Developer | null>(null);
   const [metrics, setMetrics] = useState<any[]>([]);
   const [comparison, setComparison] = useState<any>(null);
+  const [trends, setTrends] = useState<{ projects: { id: number; name: string }[]; points: any[] }>({ projects: [], points: [] });
   const [loading, setLoading] = useState(true);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("all");
-  const [selectedSprintId, setSelectedSprintId] = useState<number | null>(null);
+  const [selectedSprintIds, setSelectedSprintIds] = useState<number[]>([]);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -82,7 +84,7 @@ export default function DeveloperDetailsPage({
       "Avg Review Time (hrs)": m.avg_review_time_hours ?? "",
       "Defects Attributed": m.defects_attributed ?? 0,
       "Coverage %": m.coverage_avg_percent ?? "",
-      "DMT Compliance %": m.dmt_compliance_rate ?? 0,
+      "DMT Compliance %": m.dmt_compliance_rate ?? "-",
       "AI Usage % (Custom)": m.ai_usage_percent ?? 0,
       "Objective AI % (PR)": m.code_ai_usage_percent ?? 0,
     }));
@@ -144,18 +146,20 @@ export default function DeveloperDetailsPage({
       setLoading(true);
       try {
         const normalizedProjectId = selectedProjectId === "all" ? null : selectedProjectId;
-        const [devListResult, metricsResult, comparisonResult] = await Promise.allSettled([
+        const sprintSelection = normalizedProjectId === null ? undefined : (selectedSprintIds.length ? selectedSprintIds : 'all');
+        const [devListResult, metricsResult, comparisonResult, trendsResult] = await Promise.allSettled([
           developers.list(),
           developers.getMetrics(
             developerEmail,
             normalizedProjectId,
-            selectedSprintId,
+            sprintSelection,
           ),
           developers.getComparison(
             developerEmail,
             normalizedProjectId,
-            selectedSprintId,
+            sprintSelection,
           ),
+          developers.getTrends(developerEmail, normalizedProjectId, sprintSelection),
         ]);
 
         if (!isCurrent) return;
@@ -178,9 +182,16 @@ export default function DeveloperDetailsPage({
         }
 
         if (comparisonResult.status === "fulfilled") {
-          setComparison(comparisonResult.value);
+          setComparison(comparisonResult.value && Object.keys(comparisonResult.value).length ? comparisonResult.value : null);
         } else {
           console.error("Failed to fetch developer comparison", comparisonResult.reason);
+        }
+
+        if (trendsResult.status === "fulfilled") {
+          setTrends(trendsResult.value || { projects: [], points: [] });
+        } else {
+          console.error("Failed to fetch developer trends", trendsResult.reason);
+          setTrends({ projects: [], points: [] });
         }
       } catch (error) {
         if (isCurrent) {
@@ -198,7 +209,7 @@ export default function DeveloperDetailsPage({
     return () => {
       isCurrent = false;
     };
-  }, [developerEmail, selectedProjectId, selectedSprintId]);
+  }, [developerEmail, selectedProjectId, selectedSprintIds]);
 
   if (loading && !developer) {
     return (
@@ -216,13 +227,9 @@ export default function DeveloperDetailsPage({
     return <div className="p-8 text-foreground">Developer not found.</div>;
   }
 
-  const latestMetrics =
-    metrics.find((m: any) => m.is_selected) || metrics[0] || {};
-  // The combined current snapshot is useful for the KPI cards, but it is not a
-  // sprint trend point. Keep the five most recent sprint rows for the charts.
-  const trendMetrics = metrics
-    .filter((metric: any) => metric.sprint_name !== "All Projects (Current)")
-    .slice(0, 5);
+  const latestMetrics = metrics.find((m: any) => m.is_summary) || {};
+  const sprintMetrics = metrics.filter((metric: any) => !metric.is_summary);
+  const trendPoints = trends.points || [];
 
   return (
     <div className="relative min-h-full bg-background p-2.5 sm:p-6 lg:p-8 pb-16 sm:pb-20 selection:bg-primary/30 overflow-x-hidden w-full" aria-busy={loading}>
@@ -339,7 +346,7 @@ export default function DeveloperDetailsPage({
                               key={p.id}
                               onClick={() => {
                                 setSelectedProjectId(String(p.id));
-                                setSelectedSprintId(null);
+                                setSelectedSprintIds([]);
                                 setDropdownOpen(false);
                               }}
                               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all duration-200 group ${
@@ -389,8 +396,11 @@ export default function DeveloperDetailsPage({
                   <div className="h-full min-w-0">
                     <SprintSelector
                       projectId={parseInt(selectedProjectId)}
-                      selectedSprintId={selectedSprintId}
-                      onSelect={setSelectedSprintId}
+                      multiSelect
+                      allowAll
+                      autoSelectLatest={false}
+                      selectedSprintIds={selectedSprintIds}
+                      onMultiSelect={(ids: number[], _sprints: Sprint[]) => setSelectedSprintIds(ids)}
                       className="h-full min-h-14 w-full rounded-2xl sm:w-full sm:rounded-2xl"
                       wrapperClassName="h-full w-full sm:w-full"
                       popoverAlign="left"
@@ -409,7 +419,7 @@ export default function DeveloperDetailsPage({
             value={latestMetrics.story_points_completed || 0}
             description={
               selectedProjectId === "all"
-                ? "Points across active sprints"
+                ? "Avg points per sprint, last 5 completed sprints"
                 : `Points in ${comparison?.sprint_name || "latest sprint"}`
             }
             icon={<TrendingUp size={16} className="sm:w-5 sm:h-5" />}
@@ -425,7 +435,7 @@ export default function DeveloperDetailsPage({
             value={`${latestMetrics.ai_usage_percent?.toFixed(0) || 0}%`}
             description={
               selectedProjectId === "all"
-                ? "Average across active sprints"
+                ? "Average across last 5 completed sprints"
                 : `Average in ${comparison?.sprint_name || "latest sprint"}`
             }
             icon={<Sparkles size={16} className="sm:w-5 sm:h-5" />}
@@ -438,7 +448,7 @@ export default function DeveloperDetailsPage({
 
           <DeveloperKpiCard
             label="Compliance"
-            value={`${latestMetrics.dmt_compliance_rate?.toFixed(0) || 0}%`}
+            value={latestMetrics.dmt_compliance_rate == null ? "-" : `${latestMetrics.dmt_compliance_rate.toFixed(0)}%`}
             description="Standard adherence score"
             icon={<CheckCircle2 size={16} className="sm:w-5 sm:h-5" />}
             watermarkIcon={<ShieldCheck size={120} strokeWidth={3} />}
@@ -453,7 +463,7 @@ export default function DeveloperDetailsPage({
             value={latestMetrics.defects_attributed || 0}
             description={
               selectedProjectId === "all"
-                ? "Bugs across active sprints"
+                ? "Bugs across last 5 completed sprints"
                 : `Bugs in ${comparison?.sprint_name || "current sprint"}`
             }
             icon={<AlertCircle size={16} className="sm:w-5 sm:h-5" />}
@@ -466,10 +476,10 @@ export default function DeveloperDetailsPage({
 
           <DeveloperKpiCard
             label="Workload"
-            value={latestMetrics.workload?.total ?? 0}
+            value={latestMetrics.workload == null ? "-" : latestMetrics.workload.total ?? 0}
             description={
               selectedProjectId === "all"
-                ? "Items across active sprints"
+                ? "Items across last 5 completed sprints"
                 : `Assigned in ${comparison?.sprint_name || "current sprint"}`
             }
             icon={<Briefcase size={16} className="sm:w-5 sm:h-5" />}
@@ -517,7 +527,7 @@ export default function DeveloperDetailsPage({
                 <Activity className="text-primary shrink-0 w-5 h-5 sm:w-6 sm:h-6" />
                 <span>Performance Trends</span>
                 <span className="px-2.5 sm:px-3 py-0.5 sm:py-1 bg-accent text-accent-foreground text-[10px] font-black uppercase rounded-full border border-border shrink-0">
-                  Last {trendMetrics.length} Sprints
+                  Last {trendPoints.length} Sprints
                 </span>
               </h2>
             </div>
@@ -534,10 +544,10 @@ export default function DeveloperDetailsPage({
                   <TrendingUp size={16} className="text-primary shrink-0" />
                 </div>
                 <TrendingChart
-                  data={trendMetrics}
-                  dataKey="story_points_completed"
-                  color="#0ea5e9"
-                  type="area"
+                  projects={trends.projects}
+                  points={trendPoints}
+                  valueKey="story_points"
+                  type="line"
                   label="Story Points"
                 />
               </Card>
@@ -553,9 +563,9 @@ export default function DeveloperDetailsPage({
                   <ShieldCheck size={16} className="text-warning shrink-0" />
                 </div>
                 <TrendingChart
-                  data={trendMetrics}
-                  dataKey="dmt_compliance_rate"
-                  color="#facc15"
+                  projects={trends.projects}
+                  points={trendPoints}
+                  valueKey="compliance"
                   type="line"
                   valueSuffix="%"
                   label="Compliance"
@@ -601,20 +611,20 @@ export default function DeveloperDetailsPage({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border font-medium">
-                    {metrics.length === 0 ? (
+                    {sprintMetrics.length === 0 ? (
                       <tr>
                         <td colSpan={8} className="px-4 py-8 text-center text-muted-foreground text-xs sm:text-sm italic">
                           No sprint data found for the selected context.
                         </td>
                       </tr>
                     ) : (
-                      metrics.map((m, idx) => (
+                      sprintMetrics.map((m, idx) => (
                         <tr
                           key={idx}
                           className="hover:bg-muted/40 transition-colors group"
                         >
                           <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 font-semibold text-muted-foreground">
-                            {m.project_names ? m.project_names.join(", ") : (m.project_name || "-")}
+                            {m.project_name || "-"}
                           </td>
                           <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 font-bold group-hover:text-primary transition-colors">
                             {m.sprint_name}
@@ -636,7 +646,7 @@ export default function DeveloperDetailsPage({
                           </td>
                           <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 text-right font-black text-primary">
                             <div className="flex items-center justify-end gap-2">
-                              {m.dmt_compliance_rate?.toFixed(0)}%
+                              {m.dmt_compliance_rate == null ? "-" : `${m.dmt_compliance_rate.toFixed(0)}%`}
                             </div>
                           </td>
                         </tr>
@@ -662,6 +672,10 @@ export default function DeveloperDetailsPage({
             </h2>
             <Card className="p-3.5 sm:p-6 lg:p-8 bg-gradient-to-br from-card to-card/50 border-border space-y-5 sm:space-y-8 rounded-xl sm:rounded-3xl shadow-none relative overflow-hidden">
               <div className="pointer-events-none absolute top-0 right-0 w-32 h-32 bg-primary/10 blur-[60px]" />
+
+              {!comparison ? (
+                <p className="py-8 text-center text-sm text-muted-foreground">No recent sprints</p>
+              ) : <>
 
               <div className="space-y-2.5 sm:space-y-4">
                 <div className="flex justify-between text-xs font-black uppercase tracking-wider mb-1 text-muted-foreground flex-wrap gap-1">
@@ -734,6 +748,7 @@ export default function DeveloperDetailsPage({
                   project governance.&rdquo;
                 </p>
               </div>
+              </>}
             </Card>
 
             <Card className="p-3.5 sm:p-6 lg:p-8 bg-blue-600/10 border-blue-500/20 rounded-xl sm:rounded-3xl">

@@ -64,14 +64,14 @@ export const dmtTerms: DMTTerm[] = [
           <Rules items={[
             "Counted: top-level stories and tasks in status Done. Bugs, epics/features and sub-tasks are not counted.",
             "ClickUp: items already done before the sprint started, and items moved to \"Closed\" (dropped), are not counted.",
-            "Some boards use their own done rule set by the PM (for example VEDA: Done + Dev Approved, Issues only).",
+            "Some boards use their own done rule set by the PM (for example VEDA: Done, Issues only).",
           ]} />
         </Scope>
         <Scope label={METRICS}>
           <p>Story points of the developer&apos;s own completed tasks and sub-tasks in the selected sprint (bugs not counted).</p>
           <Rules items={[
             "An item shared by several people gives each person only their own share of the points.",
-            "All Projects: sum of the latest sprint of every project the developer is allocated to.",
+            "All Projects: uses the last 5 completed sprints of each project, not just the latest sprint. Developer velocity counts main items only, not sub-tasks.",
           ]} />
         </Scope>
       </div>
@@ -106,7 +106,7 @@ export const dmtTerms: DMTTerm[] = [
         </Scope>
         <Scope label={METRICS}>
           <p><strong>Compliance % = the developer&apos;s compliant items ÷ all their items × 100</strong> for the selected sprint, any status (bugs not counted).</p>
-          <Rules items={["All Projects: average of the rate in the latest sprint of each allocated project."]} />
+          <Rules items={["All Projects: average of the rates in the last 5 completed sprints of each allocated project."]} />
         </Scope>
       </div>
     )
@@ -207,7 +207,7 @@ export const dmtTerms: DMTTerm[] = [
         </Scope>
         <Scope label={METRICS}>
           <p>Average AI % of all the developer&apos;s items in the selected sprint (bugs not counted). Items with no AI value count as 0%.</p>
-          <Rules items={["All Projects: average of the latest sprint of each allocated project."]} />
+          <Rules items={["All Projects: average across the last 5 completed sprints of each allocated project."]} />
         </Scope>
       </div>
     )
@@ -222,7 +222,7 @@ export const dmtTerms: DMTTerm[] = [
           <p>Resolved bugs assigned to the developer in the selected sprint. In ClickUp, a bug shared with other assignees counts for each of them.</p>
           <Rules items={[
             ...RESOLVED_BUG_RULES,
-            "All Projects: sum of the latest sprint of each allocated project.",
+            "All Projects: sum of each allocated project’s results across the last 5 completed sprints.",
           ]} />
         </Scope>
       </div>
@@ -238,7 +238,7 @@ export const dmtTerms: DMTTerm[] = [
           <Rules items={[
             <><strong>You:</strong> your story points in the selected sprint (the same value as the Velocity card).</>,
             <><strong>Team average:</strong> average story points of all active developers in the same sprint and project.</>,
-            "All Projects: your points summed over the latest sprint of each project, against the same sum averaged over all developers.",
+            "All Projects: your points across the last 5 completed sprints of each project, against the same sum averaged over all developers.",
           ]} />
         </Scope>
       </div>

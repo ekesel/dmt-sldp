@@ -671,10 +671,12 @@ export interface Developer {
 
 export const developers = {
   list: (projectId?: string | number | null) => get<Developer[]>(`/developers/${buildQuery({ project_id: projectId })}`),
-  getMetrics: (id: string, projectId?: string, sprintId?: number | null) =>
-    get<any>(`/developers/${id}/metrics/${buildQuery({ project_id: projectId, sprint_id: sprintId })}`),
-  getComparison: (id: string, projectId?: string, sprintId?: number | null) =>
-    get<any>(`/developers/${id}/comparison/${buildQuery({ project_id: projectId, sprint_id: sprintId })}`),
+  getMetrics: (id: string, projectId?: string | null, sprintIds?: number[] | 'all') =>
+    get<any>(`/developers/${id}/metrics/${buildQuery({ project_id: projectId, sprint_ids: sprintIds === 'all' ? 'all' : sprintIds?.join(',') })}`),
+  getComparison: (id: string, projectId?: string | null, sprintIds?: number[] | 'all') =>
+    get<any>(`/developers/${id}/comparison/${buildQuery({ project_id: projectId, sprint_ids: sprintIds === 'all' ? 'all' : sprintIds?.join(',') })}`),
+  getTrends: (id: string, projectId?: string | null, sprintIds?: number[] | 'all') =>
+    get<any>(`/developers/${id}/trends/${buildQuery({ project_id: projectId, sprint_ids: sprintIds === 'all' ? 'all' : sprintIds?.join(',') })}`),
 };
 
 export const compliance = {
