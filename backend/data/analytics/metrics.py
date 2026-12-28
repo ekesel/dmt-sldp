@@ -798,6 +798,20 @@ class MetricService:
 
         tenant = Tenant.objects.filter(schema_name=connection.schema_name).first()
         inactive_emails = set(get_inactive_user_emails_expanded(tenant=tenant))
+        # AI GENERATED CODE START
+        # Story points split by planned effort (velocity.py), each same-name sprint by its own source, for sources
+        # with velocity_approved_statuses; None = the points loop below. Keys are lower-case canonical emails.
+        from .velocity import effort_velocity
+        effort_points = None
+        if source_config and source_config.project:
+            sibling_sources = SourceConfiguration.objects.in_bulk({s.source_config_id for s in siblings})
+            for s in siblings:
+                sprint_points = effort_velocity(s, sibling_sources.get(s.source_config_id), resolver)
+                if sprint_points is not None:
+                    effort_points = effort_points if effort_points is not None else {}
+                    for email, value in sprint_points.items():
+                        effort_points[email.lower()] = effort_points.get(email.lower(), 0) + value
+        # AI GENERATED CODE END
 
         
         results = []
@@ -823,6 +837,11 @@ class MetricService:
                 for c in (contrib_item.assignee_contributions or []):
                     if c.get('email'):
                         raw_emails.add(c['email'])
+            # AI GENERATED CODE START
+            # Sub-task assignees of approved items: their sub-tasks may sit in no sprint (ClickUp).
+            if effort_points:
+                raw_emails.update(effort_points)
+            # AI GENERATED CODE END
 
 
             # Include developers with PR activity (authored PRs or PR reviews) during this sprint
@@ -984,18 +1003,21 @@ class MetricService:
                 points = 0
                 items_count = len(completed_items)
                 # AI GENERATED CODE START
-                me = canonical_email.lower()
-                for wi in completed_items:
-                    shares = wi.assignee_contributions or []
-                    total = sum(c.get('story_points') or 0 for c in shares)
-                    if total:
-                        # The item's own points (what the dashboard counts), split in proportion to the shares:
-                        # those can hold sub-task points that add up to something else.
-                        mine = sum(c.get('story_points') or 0 for c in shares
-                                   if (resolver.resolve(c.get('email') or '') or '').lower() == me)
-                        points += (wi.story_points or 0) * mine / total
-                    elif (resolver.resolve(wi.assignee_email or '') or '').lower() == me:
-                        points += wi.story_points or 0
+                if effort_points is not None:
+                    points = effort_points.get(canonical_email.lower(), 0)
+                else:
+                    me = canonical_email.lower()
+                    for wi in completed_items:
+                        shares = wi.assignee_contributions or []
+                        total = sum(c.get('story_points') or 0 for c in shares)
+                        if total:
+                            # The item's own points (what the dashboard counts), split in proportion to the shares:
+                            # those can hold sub-task points that add up to something else.
+                            mine = sum(c.get('story_points') or 0 for c in shares
+                                       if (resolver.resolve(c.get('email') or '') or '').lower() == me)
+                            points += (wi.story_points or 0) * mine / total
+                        elif (resolver.resolve(wi.assignee_email or '') or '').lower() == me:
+                            points += wi.story_points or 0
                 # AI GENERATED CODE END
 
                 # DMT Compliance (Standardized to ALL work items)

@@ -3,6 +3,7 @@ import requests
 import time
 # AI GENERATED CODE START
 from ..base import BaseConnector, SyncError
+from data.analytics.velocity import effort_fields
 # AI GENERATED CODE END
 from data.models import WorkItem, Sprint
 from django.utils import timezone
@@ -698,6 +699,9 @@ class ClickupConnector(BaseConnector):
             'resolved_at': resolved_at,
             'started_at': started_at,  # was computed but never saved, so cycle time fell back to created_at
             'raw_source_data': task,
+            # AI GENERATED CODE START
+            **effort_fields('clickup', task, self.config),
+            # AI GENERATED CODE END
             'ac_quality': ac_quality_db,
             'reviewer_dmt_signoff': reviewer_signoff,
             'unit_testing_status': unit_testing_status_db,

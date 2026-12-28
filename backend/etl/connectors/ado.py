@@ -5,6 +5,7 @@ import base64
 import re
 # AI GENERATED CODE END
 from ..base import BaseConnector
+from data.analytics.velocity import effort_fields
 import logging
 from urllib.parse import urlparse, unquote, quote
 from django.utils import timezone
@@ -773,6 +774,9 @@ class AzureDevOpsConnector(BaseConnector):
             'started_at': started_at,
             'resolved_at': resolved_at,
             'raw_source_data': item,
+            # AI GENERATED CODE START
+            **effort_fields('azure_devops', item),
+            # AI GENERATED CODE END
             'ac_quality': ac_quality_db,
             'unit_testing_status': unit_testing_db,
             'reviewer_dmt_signoff': reviewer_signoff,

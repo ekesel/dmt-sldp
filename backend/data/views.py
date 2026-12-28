@@ -962,13 +962,16 @@ def _sprints_label(pick):
 
 
 def _points_per_sprint(rows):
-    """Average story points of a sprint, like the dashboard's Velocity card (several projects: mean of their averages)."""
+    """
+    Average story points of a sprint per project; several projects (All Projects) are added up: someone working
+    on two projects delivers both (effort velocity, Dec 2026).
+    """
     sprints = {}  # project id -> {sprint: points}
     for r in rows:
         of_project = sprints.setdefault(r.project_id, {})
         key = (r.sprint_name, r.sprint_end_date)
         of_project[key] = of_project.get(key, 0) + (r.story_points_completed or 0)
-    return _average(sum(p.values()) / len(p) for p in sprints.values()) or 0
+    return sum(sum(p.values()) / len(p) for p in sprints.values())
 
 
 def _sprints_summary(rows, pick):
@@ -1293,7 +1296,7 @@ class DeveloperComparisonView(APIView):
     # AI GENERATED CODE START
     def _over_sprints(self, email, project_id, pick, inactive_emails):
         """You vs the team over the same sprints as the cards: each sprint's team average, averaged (All Projects:
-        per project, then over the projects)."""
+        per project, then added up over the projects, like "you")."""
         by_project, _ = _sprint_rows(email, project_id, pick)
         mine = [r for by_date in by_project.values() for same_day in by_date.values() for r in same_day]
         sprints = {(r.project_id, r.sprint_name, r.sprint_end_date) for r in mine}
@@ -1315,8 +1318,9 @@ class DeveloperComparisonView(APIView):
         data = {
             'velocity': {
                 'you': round(_points_per_sprint(mine), 2),
-                'team_avg': round(_average(
-                    _average(sum(d.values()) / len(d) for d in by_sprint.values()) for by_sprint in team.values()) or 0, 2),
+                # Same basis as "you": each project's average over these sprints, added up over the projects.
+                'team_avg': round(sum(
+                    _average(sum(d.values()) / len(d) for d in by_sprint.values()) or 0 for by_sprint in team.values()), 2),
             },
             'compliance': {
                 'you': round(_average(r.dmt_compliance_rate for r in mine) or 0, 2),
