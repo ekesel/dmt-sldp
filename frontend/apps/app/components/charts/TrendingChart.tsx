@@ -53,6 +53,13 @@ interface TooltipPayloadEntry {
   payload?: ChartRow;
 }
 
+interface SprintDotProps {
+  key?: React.Key;
+  cx?: number;
+  cy?: number;
+  payload?: ChartRow;
+}
+
 interface CustomTooltipProps {
   active?: boolean;
   payload?: TooltipPayloadEntry[];
@@ -107,16 +114,37 @@ export const TrendingChart: React.FC<TrendingChartProps> = ({
       valueSuffix={valueSuffix}
     />
   );
+  const yAxisLabel = valueKey === "story_points" ? "Story Points" : "Compliance (%)";
 
   const sharedAxes = (
     <>
       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--color-border)" />
       <XAxis
         dataKey="label"
-        tick={{ fill: "var(--color-muted-foreground)", fontSize: 10 }}
+        height={58}
+        tickMargin={8}
+        angle={-25}
+        textAnchor="end"
+        tick={{ fill: "var(--color-muted-foreground)", fontSize: 8 }}
         interval={0}
-      />
-      <YAxis hide domain={["auto", "auto"]} />
+        tickFormatter={(fallbackLabel, index) => {
+          const point = chartData[index]?._point;
+          if (!point) return String(fallbackLabel);
+
+          const sprintNames = projects
+            .map((project) => getPointSprintName(point, String(project.id), project))
+            .filter((sprintName): sprintName is string => Boolean(sprintName));
+          const uniqueSprintNames = [...new Set(sprintNames)];
+          return uniqueSprintNames.length > 0 ? uniqueSprintNames.join(" / ") : String(fallbackLabel);
+        }}
+      >
+      </XAxis>
+      <YAxis
+        width={52}
+        domain={["auto", "auto"]}
+        tick={{ fill: "var(--color-muted-foreground)", fontSize: 10 }}
+      >
+      </YAxis>
       <Tooltip
         allowEscapeViewBox={{ x: false, y: true }}
         wrapperStyle={{ zIndex: 50 }}
@@ -141,8 +169,12 @@ export const TrendingChart: React.FC<TrendingChartProps> = ({
           fillOpacity={0.12}
           strokeWidth={2}
           connectNulls
-          dot={{ fill: color, r: 4 }}
-          activeDot={{ r: 6, stroke: "var(--color-background)", strokeWidth: 2 }}
+          dot={({ key: dotKey, cx, cy, payload }: SprintDotProps) => (
+            <SprintNameDot key={dotKey} cx={cx} cy={cy} payload={payload} color={color} project={project} projectKey={dataKey} radius={4} />
+          )}
+          activeDot={({ key: dotKey, cx, cy, payload }: SprintDotProps) => (
+            <SprintNameDot key={dotKey} cx={cx} cy={cy} payload={payload} color={color} project={project} projectKey={dataKey} radius={6} active />
+          )}
         />
       );
     }
@@ -156,29 +188,39 @@ export const TrendingChart: React.FC<TrendingChartProps> = ({
         stroke={color}
         strokeWidth={3}
         connectNulls
-        dot={{ fill: color, r: 4, strokeWidth: 0 }}
-        activeDot={{ r: 6, stroke: "var(--color-background)", strokeWidth: 2 }}
+        dot={({ key: dotKey, cx, cy, payload }: SprintDotProps) => (
+          <SprintNameDot key={dotKey} cx={cx} cy={cy} payload={payload} color={color} project={project} projectKey={dataKey} radius={4} />
+        )}
+        activeDot={({ key: dotKey, cx, cy, payload }: SprintDotProps) => (
+          <SprintNameDot key={dotKey} cx={cx} cy={cy} payload={payload} color={color} project={project} projectKey={dataKey} radius={6} active />
+        )}
       />
     );
   });
 
   return (
     <div className="w-full min-w-0">
+      <p className="mb-1 text-[10px] font-semibold text-muted-foreground" aria-label={`Y axis: ${yAxisLabel}`}>
+        Y axis: {yAxisLabel}
+      </p>
       <div className="h-44 sm:h-52 w-full min-w-0">
         <ResponsiveContainer width="100%" height="100%">
           {type === "line" ? (
-            <LineChart data={chartData}>
+            <LineChart data={chartData} margin={{ top: 8, right: 12, bottom: 8, left: 12 }}>
               {sharedAxes}
               {seriesElements}
             </LineChart>
           ) : (
-            <AreaChart data={chartData}>
+            <AreaChart data={chartData} margin={{ top: 8, right: 12, bottom: 8, left: 12 }}>
               {sharedAxes}
               {seriesElements}
             </AreaChart>
           )}
         </ResponsiveContainer>
       </div>
+      <p className="mt-1 text-center text-[10px] font-semibold text-muted-foreground" aria-label="X axis: Sprint">
+        X axis: Sprint
+      </p>
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1" aria-label="Project legend">
         {projects.map((project, index) => (
           <span
@@ -196,6 +238,44 @@ export const TrendingChart: React.FC<TrendingChartProps> = ({
     </div>
   );
 };
+
+/** Renders a chart marker whose native hover title includes the represented sprint. */
+function SprintNameDot({
+  cx,
+  cy,
+  payload,
+  color,
+  project,
+  projectKey,
+  radius,
+  active = false,
+}: SprintDotProps & {
+  color: string;
+  project: TrendProject;
+  projectKey: string;
+  radius: number;
+  active?: boolean;
+}) {
+  if (cx == null || cy == null) {
+    return null;
+  }
+
+  const sprintName = getPointSprintName(payload?._point, projectKey, project) || payload?._point.label || "Sprint unavailable";
+
+  return (
+    <circle
+      cx={cx}
+      cy={cy}
+      r={radius}
+      fill={color}
+      stroke={active ? "var(--color-background)" : "none"}
+      strokeWidth={active ? 2 : 0}
+      aria-label={`${project.name}: ${sprintName}`}
+    >
+      <title>{`${project.name}: ${sprintName}`}</title>
+    </circle>
+  );
+}
 
 /** Builds Recharts rows while preserving the original TrendPoint for exact tooltip lookup. */
 function buildChartData(
@@ -247,7 +327,7 @@ function TrendingChartTooltip({
         const key = String(item.dataKey ?? "");
         const project = projects.find((candidate) => String(candidate.id) === key);
         const point = resolveTrendPoint(item.payload, xLabel, points) || fallbackPoint;
-        const sprintName = getPointSprintName(point, key, project, projects.length);
+        const sprintName = getPointSprintName(point, key, project) || point?.label || xLabel;
         const endDate = getPointEndDate(point, key, project);
 
         return (
@@ -293,7 +373,6 @@ function getPointSprintName(
   point: TrendPoint | undefined,
   projectKey: string,
   project: TrendProject | undefined,
-  projectCount: number,
 ): string | null {
   if (!point) {
     return null;
@@ -323,26 +402,25 @@ function getPointSprintName(
     }
   }
 
-  if (projectCount <= 1) {
-    const direct =
-      extractSprintText(point.sprint_name) ||
-      (typeof point.sprint === "string" ? extractSprintText(point.sprint) : null);
-    if (direct) {
-      return direct;
-    }
+  const direct =
+    extractSprintText(point.sprint_name) ||
+    extractSprintText(point.sprint);
+  if (direct) {
+    return direct;
   }
 
   return null;
 }
 
 /** Normalizes a string or object sprint value to a trimmed non-empty string. */
-function extractSprintText(value: SprintNameValue): string | null {
+function extractSprintText(value: unknown): string | null {
   if (typeof value === "string") {
     const trimmed = value.trim();
     return trimmed ? trimmed : null;
   }
   if (value && typeof value === "object") {
-    const candidate = value.name ?? value.sprint_name;
+    const sprintObject = value as { name?: unknown; sprint_name?: unknown };
+    const candidate = sprintObject.name ?? sprintObject.sprint_name;
     if (typeof candidate === "string") {
       const trimmed = candidate.trim();
       return trimmed ? trimmed : null;

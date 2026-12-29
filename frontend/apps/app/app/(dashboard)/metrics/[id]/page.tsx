@@ -499,6 +499,7 @@ export default function DeveloperDetailsPage({
                 </span>
               ) : undefined
             }
+            warningTooltip={latestMetrics.workload?.allocation_warning || undefined}
             extraDescription={
               <>
                 {/* != null: the API sends null ideal range when the developer was not allocated that sprint */}
@@ -508,12 +509,6 @@ export default function DeveloperDetailsPage({
                       Ideal: {latestMetrics.workload.ideal_min}–{latestMetrics.workload.ideal_max}
                     </p>
                   )}
-                {latestMetrics.workload?.allocation_warning && (
-                  <p className="mt-1 flex items-start gap-1 break-words text-xs font-medium leading-snug text-warning">
-                    <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
-                    <span>{latestMetrics.workload.allocation_warning}</span>
-                  </p>
-                )}
               </>
             }
           />
@@ -793,13 +788,6 @@ export default function DeveloperDetailsPage({
                     <Briefcase className="text-blue-400" size={16} />
                     Workload
                   </h3>
-                  <button
-                    onClick={(e) => { e.stopPropagation(); handleHelpClick('workload'); }}
-                    className="text-muted-foreground/50 hover:text-primary transition-colors focus:outline-none cursor-pointer p-0.5"
-                    title="Learn more about this metric"
-                  >
-                    <HelpCircle size={14} />
-                  </button>
                 </div>
                 <div className="space-y-2 sm:space-y-3">
                   {[
@@ -890,6 +878,7 @@ interface DeveloperKpiCardProps {
   helpId: string;
   onHelpClick: (id: string) => void;
   valueBadge?: React.ReactNode;
+  warningTooltip?: string;
   extraDescription?: React.ReactNode;
 }
 
@@ -908,6 +897,7 @@ function DeveloperKpiCard({
   helpId,
   onHelpClick,
   valueBadge,
+  warningTooltip,
   extraDescription,
 }: DeveloperKpiCardProps) {
   return (
@@ -924,16 +914,18 @@ function DeveloperKpiCard({
             {label}
           </h3>
         </div>
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onHelpClick(helpId);
-          }}
-          className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
-          title="Learn more about this metric"
-        >
-          <HelpCircle size={15} />
-        </button>
+        {label !== "Workload" && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onHelpClick(helpId);
+            }}
+            className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
+            title="Learn more about this metric"
+          >
+            <HelpCircle size={15} />
+          </button>
+        )}
       </div>
       <div className="relative z-10 flex flex-1 flex-col gap-2 sm:gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -941,6 +933,16 @@ function DeveloperKpiCard({
             {value}
           </p>
           {valueBadge}
+          {warningTooltip && (
+            <span
+              className="inline-flex shrink-0 cursor-default text-warning"
+              title={warningTooltip}
+              aria-label={warningTooltip}
+              role="img"
+            >
+              <AlertCircle className="h-4 w-4" />
+            </span>
+          )}
         </div>
         <div className="mt-auto border-t border-border pt-2">
           <p className="break-words text-xs font-medium leading-relaxed text-primary">
