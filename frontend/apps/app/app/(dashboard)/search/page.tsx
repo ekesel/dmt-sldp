@@ -21,7 +21,7 @@ function SearchResults() {
     const limitParam = searchParams.get('limit');
     const parsedLimit = limitParam && !isNaN(parseInt(limitParam, 10)) ? parseInt(limitParam, 10) : undefined;
     const limit = parsedLimit !== undefined ? Math.min(parsedLimit, 1000) : undefined;
-    
+
     const [filteredDocs, setFilteredDocs] = useState<SearchResultDoc[]>([]);
     const [loading, setLoading] = useState(false);
 
@@ -80,12 +80,12 @@ function SearchResults() {
         <div className="max-w-7xl w-full mx-auto space-y-6 sm:space-y-8 p-4 sm:p-6 lg:p-8 overflow-x-hidden">
             <div className="flex items-center gap-4">
                 <button
-                    onClick={() => router.back()}
+                    onClick={() => router.push('/home')}
                     className="p-2 rounded-full hover:bg-muted text-foreground transition-colors border border-border bg-card shadow-sm flex items-center justify-center shrink-0"
                 >
                     <ArrowLeft className="w-5 h-5" strokeWidth={2.5} />
                 </button>
-                
+
                 <div className="space-y-1">
                     <div className="flex items-center gap-2">
                         <SearchIcon className="w-7 h-7 text-primary" strokeWidth={2.5} />
@@ -134,9 +134,9 @@ function SearchResults() {
                                     </div>
                                     <div className="space-y-1.5 min-w-0">
                                         <h3 className="text-[1.125rem] font-[900] text-accent truncate">
-                                            {fileName.replace(/\.[^/.]+$/, "")} 
+                                            {fileName.replace(/\.[^/.]+$/, "")}
                                         </h3>
-                                       
+
                                     </div>
                                 </div>
 

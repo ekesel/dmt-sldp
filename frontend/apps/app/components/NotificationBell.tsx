@@ -233,7 +233,12 @@ export function NotificationBell() {
                                                 <p className={`text-sm leading-relaxed ${!n.is_read ? 'text-foreground/90' : 'text-muted-foreground'}`}>
                                                     {n.message}
                                                 </p>
-                                                <div className="flex items-center gap-2 mt-1.5">
+                                                <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                                                    {n.user_name && (
+                                                        <span className="text-[0.625rem] font-bold bg-primary/10 text-primary px-1.5 py-0.5 rounded">
+                                                            {n.user_name}
+                                                        </span>
+                                                    )}
                                                     <Clock className="w-3 h-3 text-muted-foreground" />
                                                     <span className="text-[0.625rem] text-muted-foreground">
                                                         {formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}

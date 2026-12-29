@@ -53,6 +53,7 @@ vi.mock("@dmt/api", () => ({
     list: vi.fn(),
     getMetrics: vi.fn(),
     getComparison: vi.fn(),
+    getTrends: vi.fn(),
   },
   sprints: {
     list: vi.fn(),
@@ -278,7 +279,8 @@ describe("DeveloperDetailsPage Workload KPI card", () => {
     vi.mocked(sprints.list).mockResolvedValue(projectSprints);
 
     vi.mocked(developers.getMetrics).mockImplementation(
-      async (_id: string, projectId?: string, sprintId?: number | null) => {
+      async (_id: string, projectId?: string | null, sprintIds?: number[] | "all") => {
+        const sprintId = Array.isArray(sprintIds) ? sprintIds[0] : undefined;
         if (!projectId) {
           return allProjectsMetrics;
         }
@@ -308,7 +310,8 @@ describe("DeveloperDetailsPage Workload KPI card", () => {
     );
 
     vi.mocked(developers.getComparison).mockImplementation(
-      async (_id: string, projectId?: string, sprintId?: number | null): Promise<MockComparison> => {
+      async (_id: string, projectId?: string | null, sprintIds?: number[] | "all"): Promise<MockComparison> => {
+        const sprintId = Array.isArray(sprintIds) ? sprintIds[0] : undefined;
         if (!projectId) {
           return {
             sprint_name: "All Projects (Current)",
@@ -518,7 +521,8 @@ describe("DeveloperDetailsPage Workload KPI card", () => {
     let resolveSprint2!: (value: MockMetricRow[]) => void;
 
     vi.mocked(developers.getMetrics).mockImplementation(
-      (_id: string, projectId?: string, sprintId?: number | null) => {
+      (_id: string, projectId?: string | null, sprintIds?: number[] | "all") => {
+        const sprintId = Array.isArray(sprintIds) ? sprintIds[0] : undefined;
         if (!projectId) {
           return Promise.resolve(allProjectsMetrics);
         }

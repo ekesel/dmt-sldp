@@ -608,24 +608,31 @@ export default function CompliancePage() {
                                     <div key={i} className="h-20 w-full bg-muted border border-border rounded-xl animate-pulse" />
                                 ))}
                             </div>
-                        ) : flags.length === 0 ? (
-                            activeFilter ? (
-                                <div className="p-6 text-center bg-muted/30 rounded-xl border border-border">
-                                    <p className="text-muted-foreground text-sm font-medium">
-                                        No {activeFilter} violations in this sprint.
-                                    </p>
-                                </div>
-                            ) : (
-                                <div className="p-8 text-center bg-green/5 rounded-2xl border border-green/20 shadow-inner">
-                                    <div className="w-12 h-12 bg-green/10 rounded-full flex items-center justify-center mx-auto mb-3 border border-green/20">
-                                        <CheckCircle className="text-green" size={24} />
-                                    </div>
-                                    <h3 className="text-lg font-black text-foreground tracking-tight">Compliance Maintained</h3>
-                                    <p className="text-emerald-800 dark:text-emerald-300 mt-1 text-xs font-medium">No active compliance violations detected for this context.</p>
-                                </div>
-                            )
                         ) : (() => {
-                            return flags.map((flag) => {
+                            const visibleFlags = activeFilter ? flags.filter(f => f.severity === activeFilter) : flags;
+                            if (visibleFlags.length === 0) {
+                                if (activeFilter) {
+                                    return (
+                                        <div className="p-6 text-center bg-muted/30 rounded-xl border border-border">
+                                            <p className="text-muted-foreground text-sm font-medium">
+                                                No {activeFilter} violations in this sprint.
+                                            </p>
+                                        </div>
+                                    );
+                                }
+
+                                return (
+                                    <div className="p-8 text-center bg-green/5 rounded-2xl border border-green/20 shadow-inner">
+                                        <div className="w-12 h-12 bg-green/10 rounded-full flex items-center justify-center mx-auto mb-3 border border-green/20">
+                                            <CheckCircle className="text-green" size={24} />
+                                        </div>
+                                        <h3 className="text-lg font-black text-foreground tracking-tight">Compliance Maintained</h3>
+                                        <p className="text-emerald-800 dark:text-emerald-300 mt-1 text-xs font-medium">No active compliance violations detected for this context.</p>
+                                    </div>
+                                );
+                            }
+
+                            return visibleFlags.map((flag) => {
                                 const cardId = `work-item-${flag.work_item_id}-${flag.id}`;
                                 const isHighlighted = highlightedCardId === cardId;
                                 const cardClassName = isHighlighted

@@ -35,6 +35,9 @@ export const VelocityChart: React.FC<VelocityChartProps> = ({ data }) => {
     // of horizontal space so that sprint names, data points, and area curve stay legible.
     const minWidth = Math.max(data.length * 90, 520);
 
+    // Dynamically calculate label interval to prevent overlapping labels when there are many data points
+    const labelInterval = data.length <= 8 ? 0 : data.length <= 15 ? 1 : data.length <= 25 ? 2 : Math.ceil(data.length / 8);
+
     return (
         <div
             className="h-full min-h-[240px]"
@@ -55,7 +58,7 @@ export const VelocityChart: React.FC<VelocityChartProps> = ({ data }) => {
                         fontSize={11}
                         tickLine={false}
                         axisLine={false}
-                        interval={0}
+                        interval={labelInterval}
                         height={110}
                         tick={(props: any) => {
                             const { x, y, payload, index } = props;
