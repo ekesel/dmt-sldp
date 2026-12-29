@@ -187,7 +187,11 @@ const CommentItem: React.FC<CommentItemProps> = ({
                 <button onClick={() => setIsEditing(false)} className="p-1 hover:bg-muted rounded text-muted-foreground cursor-pointer">
                   <X className="w-4 h-4" />
                 </button>
-                <button onClick={handleUpdate} className="p-1 hover:bg-primary/20 hover:text-primary rounded text-primary cursor-pointer">
+                <button
+                  onClick={handleUpdate}
+                  disabled={!editText.trim()}
+                  className="p-1 hover:bg-primary/20 hover:text-primary rounded text-primary cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
                   <Check className="w-4 h-4" />
                 </button>
               </div>

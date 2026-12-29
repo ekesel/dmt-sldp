@@ -21,7 +21,7 @@ import ReactFlow, {
 import 'reactflow/dist/style.css';
 import dagre from 'dagre';
 
-import toast, { Toaster } from 'react-hot-toast';
+import toast from 'react-hot-toast';
 import { Network, ArrowLeft, ShieldAlert, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
 
 import { usePermissions } from '@/hooks/usePermissions';
@@ -548,7 +548,6 @@ function OrgChartPageContent() {
 
     return (
         <main className="bg-background text-foreground min-h-[calc(100vh-4rem)] p-3 sm:p-6 lg:p-8 font-sans flex flex-col gap-3 sm:gap-6 overflow-x-hidden">
-            <Toaster position="top-center" reverseOrder={false} />
 
             {/* Header section matching calendar page layout */}
             <div className="flex flex-col sm:flex-row sm:items-start lg:items-center justify-between gap-3 sm:gap-4 shrink-0">
