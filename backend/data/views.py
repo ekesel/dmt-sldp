@@ -901,7 +901,8 @@ def _picked_sprints(request, project_id):
 
 def _sprint_rows(email, project_id=None, pick='all', limit=5):
     """
-    The developer's rows per project and sprint end date: ({project id: {end date: [rows]}}, ids of those sprints).
+    The developer's rows per project and sprint end date: ({project id: {end date: [rows]}}, ids of those sprints,
+    {(project id, end date): sprint names}). No rows on a date = the developer was not in that sprint (N/A, not 0).
     No project = All Projects: the developer's allocated, active ones where they had a sprint lately.
     pick: "all" = last `limit` completed sprints of each project, as the dashboard's All Sprints (the running one
     has partial numbers); [Sprint] = exactly these.
@@ -937,16 +938,35 @@ def _sprint_rows(email, project_id=None, pick='all', limit=5):
     for r in rows.select_related('project').order_by('sprint_name'):
         if (r.project_id, r.sprint_name, r.sprint_end_date) in ids_of:
             by_project.setdefault(r.project_id, {}).setdefault(r.sprint_end_date, []).append(r)
+
+    # The project's own sprints, whether the developer was in them or not: where the dashboard reads them too.
+    if isinstance(pick, list):
+        sprints = [key for key in ids_of if any(s.end_date or s.start_date for s in pick if s.name == key[1])]
+    else:
+        sprints = SprintMetrics.objects.filter(sprint_end_date__lt=timezone.localdate())
+        sprints = sprints.filter(project_id=project_id) if project_id else sprints.filter(project_id__in=list(by_project))
+        sprints = [key for key in sprints.order_by('sprint_name').values_list('project_id', 'sprint_name', 'sprint_end_date')
+                   if key in ids_of]
+    names = {}
+    for pid, name, end in sprints:
+        by_project.setdefault(pid, {}).setdefault(end, [])
+        names.setdefault((pid, end), []).append(name)
+    for pid, by_date in by_project.items():
+        for end, same_day in by_date.items():
+            if same_day:
+                names[(pid, end)] = list(dict.fromkeys(r.sprint_name for r in same_day))
+
+    if not isinstance(pick, list):
+        by_project = {pid: {end: by_date[end] for end in sorted(by_date)[-limit:]} for pid, by_date in by_project.items()}
     if not project_id:
         # A project the developer left long ago is not current work. Same cut-off as the dashboard's Team Workload:
         # ponytail: five 2-week sprints; store sprint length if teams differ a lot.
         cutoff = timezone.localdate() - timedelta(days=5 * 14)
-        by_project = {pid: by_date for pid, by_date in by_project.items() if max(by_date) >= cutoff}
-    if not isinstance(pick, list):
-        by_project = {pid: {end: by_date[end] for end in sorted(by_date)[-limit:]} for pid, by_date in by_project.items()}
-    sprint_ids = {sid for pid, by_date in by_project.items() for end, same_day in by_date.items()
-                  for r in same_day for sid in ids_of[(pid, r.sprint_name, end)]}
-    return by_project, sorted(sprint_ids)
+        by_project = {pid: by_date for pid, by_date in by_project.items()
+                      if any(same_day and end >= cutoff for end, same_day in by_date.items())}
+    sprint_ids = {sid for pid, by_date in by_project.items() for end in by_date
+                  for name in names[(pid, end)] for sid in ids_of[(pid, name, end)]}
+    return by_project, sorted(sprint_ids), names
 
 
 def _average(values):
@@ -975,10 +995,11 @@ def _points_per_sprint(rows):
 
 
 def _sprints_summary(rows, pick):
-    """One row for the cards over several sprints: points per sprint and rates are averages, counts are totals."""
+    """One row for the cards over several sprints: points per sprint and rates are averages, counts are totals.
+    Only over the sprints the developer was in; all null (N/A) if they were in none."""
     average = lambda field: _average(getattr(r, field) for r in rows)
     counts = ('items_completed', 'commits_count', 'prs_authored', 'prs_merged', 'prs_reviewed', 'defects_attributed')
-    return {
+    summary = {
         'story_points_completed': round(_points_per_sprint(rows), 1),
         **{f: sum(getattr(r, f) or 0 for r in rows) for f in counts},
         'avg_review_time_hours': average('avg_review_time_hours'),
@@ -991,6 +1012,10 @@ def _sprints_summary(rows, pick):
         'is_selected': True,
         'is_summary': True,
     }
+    if not rows:
+        summary.update(dict.fromkeys(
+            ('story_points_completed', *counts, 'ai_usage_percent', 'code_ai_usage_percent'), None))
+    return summary
 # AI GENERATED CODE END
 
 
@@ -1035,7 +1060,7 @@ class DeveloperMetricsView(APIView):
         if pick:
             # --- All Projects, or one project with All Sprints / several picked: a summary row for the cards, then
             # the sprints, newest first ---
-            by_project, sprint_ids = _sprint_rows(resolved_id, project_id, pick, limit)
+            by_project, sprint_ids, _ = _sprint_rows(resolved_id, project_id, pick, limit)
             rows = [r for by_date in by_project.values() for same_day in by_date.values() for r in same_day]
             rows.sort(key=lambda r: (r.project.name, r.sprint_name))
             rows.sort(key=lambda r: r.sprint_end_date, reverse=True)
@@ -1051,7 +1076,7 @@ class DeveloperMetricsView(APIView):
                 project_id, sprint_ids, resolver.resolve(resolved_id.strip().lower()).lower(), resolver)
             data = DeveloperMetricsSerializer(rows, many=True).data
             for item, r in zip(data, rows):
-                item['story_points_completed'] = int(round(item['story_points_completed'] or 0))
+                item['story_points_completed'] = round(item['story_points_completed'] or 0, 1)  # effort shares are fractions
                 item['project_name'] = r.project.name
                 item['project_id'] = r.project_id
             return Response([summary, *data])
@@ -1144,7 +1169,8 @@ class DeveloperTrendsView(APIView):
     points = the places on the X axis, oldest first. The projects' sprints end on different days, so a place is not a
     date but "Latest sprint", "2nd last sprint"...: every project's newest sprint is on the last one. With one project
     the places are named after its sprints. Values are keyed by project id; a project with fewer sprints has no key on
-    the first places, a null compliance means nothing to score in that sprint.
+    the first places. Null story points = the developer was not in that sprint (N/A); only compliance null = nothing
+    to score in it. Story points are the stored velocity of the sprint, the same number the cards average.
     """
     permission_classes = [IsAuthenticated]
 
@@ -1170,8 +1196,8 @@ class DeveloperTrendsView(APIView):
         pick, error = _picked_sprints(request, project_id)
         if error:
             return error
-        by_project, _ = _sprint_rows(email, project_id, pick or 'all', limit)
-        projects = {pid: next(iter(by_date.values()))[0].project.name for pid, by_date in by_project.items()}
+        by_project, _, sprint_names = _sprint_rows(email, project_id, pick or 'all', limit)
+        projects = dict(Project.objects.filter(id__in=list(by_project)).values_list('id', 'name'))
 
         places = max(map(len, by_project.values()), default=0)
         points = [{'label': f'{ordinal(n)} last sprint' if n > 1 else 'Latest sprint',
@@ -1181,12 +1207,12 @@ class DeveloperTrendsView(APIView):
             for point, (end, same_day) in zip(points[places - len(by_date):], sorted(by_date.items())):
                 scored = [r.dmt_compliance_rate for r in same_day if r.dmt_compliance_rate is not None]
                 key = str(pid)
-                names = list(dict.fromkeys(r.sprint_name for r in same_day))
+                names = sprint_names[(pid, end)]
                 point['sprints'][key] = ' + '.join(names)
                 point['end_dates'][key] = end
                 if project_id:  # without the dates some names carry, like the dashboard's graph
                     point['label'] = ' + '.join(n.split(' (')[0] for n in names)
-                point['story_points'][key] = int(round(sum(r.story_points_completed for r in same_day)))
+                point['story_points'][key] = round(sum(r.story_points_completed or 0 for r in same_day), 1) if same_day else None
                 point['compliance'][key] = round(sum(scored) / len(scored), 2) if scored else None
         return Response({
             'projects': [{'id': pid, 'name': name} for pid, name in sorted(projects.items(), key=lambda p: p[1].lower())],
@@ -1297,10 +1323,10 @@ class DeveloperComparisonView(APIView):
     def _over_sprints(self, email, project_id, pick, inactive_emails):
         """You vs the team over the same sprints as the cards: each sprint's team average, averaged (All Projects:
         per project, then added up over the projects, like "you")."""
-        by_project, _ = _sprint_rows(email, project_id, pick)
+        by_project, _, _ = _sprint_rows(email, project_id, pick)
         mine = [r for by_date in by_project.values() for same_day in by_date.values() for r in same_day]
         sprints = {(r.project_id, r.sprint_name, r.sprint_end_date) for r in mine}
-        if not sprints and pick != 'all':  # no rows in the picked sprints: 0 against their team average
+        if not sprints and pick != 'all':  # not in the picked sprints: N/A against their team average
             sprints = {(int(project_id), s.name, (s.end_date or s.start_date).date())
                        for s in pick if s.end_date or s.start_date}
         if not sprints:
@@ -1317,13 +1343,13 @@ class DeveloperComparisonView(APIView):
         totals = SprintMetrics.objects.filter(these).aggregate(total=Sum('total_items'), compliant=Sum('compliant_items'))
         data = {
             'velocity': {
-                'you': round(_points_per_sprint(mine), 2),
+                'you': round(_points_per_sprint(mine), 2) if mine else None,
                 # Same basis as "you": each project's average over these sprints, added up over the projects.
                 'team_avg': round(sum(
                     _average(sum(d.values()) / len(d) for d in by_sprint.values()) or 0 for by_sprint in team.values()), 2),
             },
             'compliance': {
-                'you': round(_average(r.dmt_compliance_rate for r in mine) or 0, 2),
+                'you': round(_average(r.dmt_compliance_rate for r in mine) or 0, 2) if mine else None,
                 'team_avg': round(100 * (totals['compliant'] or 0) / totals['total'], 2) if totals['total'] else 0,
             },
             'sprint_name': _sprints_label(pick),
