@@ -83,7 +83,7 @@ class DeveloperTrendsSnapshotTest(TenantTestCase):
         self.assertEqual([r['sprint_name'] for r in self.api(project_id=self.project.id)], ['Current'])
         self.assertEqual(self.api('DeveloperComparisonView', project_id=self.project.id)['velocity'], {'you': 5, 'team_avg': 5})
         # All Projects: completed sprints only, so there is nothing yet.
-        self.assertEqual([(r['sprint_name'], r['items_completed']) for r in self.api()], [('All Projects (Current)', 0)])
+        self.assertEqual([(r['sprint_name'], r['items_completed']) for r in self.api()], [('All Projects (Current)', None)])
         self.assertEqual(self.api('DeveloperComparisonView'), {})
         # Picking the planned sprint still shows it.
         picked = [r['sprint_name'] for r in self.api(project_id=self.project.id, sprint_id=planned.id) if r.get('is_selected')]
@@ -170,6 +170,34 @@ class DeveloperTrendsSnapshotTest(TenantTestCase):
         ResourceAllocation.objects.create(developer=self.user, project=two, month=timezone.now().month, year=timezone.now().year,
                                           percentage_allocated=50, status='PUBLISHED')
         self.assertEqual([p['name'] for p in self.api('DeveloperTrendsView')['projects']], ['A two'])
+
+    def test_sprints_the_developer_was_not_in_are_na(self):
+        """In sprints 1-5, away for 10, back for the last 3: the last 5 sprints, the first two of them N/A."""
+        from data.models import DeveloperMetrics, SprintMetrics
+        end = lambda n: timezone.now() - timedelta(days=14 * (18 - n))
+        for n in range(1, 18):
+            self.sprint(f'S{n}', end(n) - timedelta(days=13), end(n))
+            SprintMetrics.objects.create(sprint_name=f'S{n}', project=self.project, sprint_start_date=end(n).date(),
+                                         sprint_end_date=end(n).date(), total_items=1, compliant_items=1)
+            if n <= 5 or n >= 15:
+                DeveloperMetrics.objects.create(
+                    developer_source_id=DEV, developer_email=DEV, sprint_name=f'S{n}', project=self.project,
+                    sprint_end_date=end(n).date(), story_points_completed=0 if n == 15 else n + 0.25, dmt_compliance_rate=50)
+        pid = str(self.project.id)
+        for params in ({'project_id': pid, 'sprint_ids': 'all'}, {}):
+            points = self.api('DeveloperTrendsView', **params)['points']
+            self.assertEqual([p['sprints'][pid] for p in points], ['S13', 'S14', 'S15', 'S16', 'S17'])
+            self.assertEqual([p['story_points'][pid] for p in points], [None, None, 0, 16.2, 17.2])  # 0 = there, nothing done
+            self.assertEqual([p['compliance'][pid] for p in points], [None, None, 50, 50, 50])
+            card, *rows = self.api(**params)
+            self.assertEqual([r['sprint_name'] for r in rows], ['S17', 'S16', 'S15'])
+            self.assertEqual(card['story_points_completed'], 11.2)  # (0 + 16.25 + 17.25) / 3, not / 5
+
+        DeveloperMetrics.objects.filter(sprint_name__in=['S15', 'S16', 'S17']).delete()  # never came back
+        card, *rows = self.api(project_id=pid, sprint_ids='all')
+        self.assertEqual((card['story_points_completed'], card['defects_attributed'], rows), (None, None, []))
+        self.assertEqual({p['story_points'][pid] for p in self.api('DeveloperTrendsView', project_id=pid)['points']}, {None})
+        self.assertEqual(self.api('DeveloperTrendsView'), {'projects': [], 'points': []})
 
     def test_trends_edge_cases(self):
         now = timezone.now()

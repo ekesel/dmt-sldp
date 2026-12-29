@@ -21,6 +21,13 @@ class LeaderboardView(APIView):
         registered_user_emails = list(User.objects.filter(is_active=True).values_list('email', flat=True))
         exclude_emails = set(inactive_user_emails).union(set(non_dev_emails))
         
+        # AI GENERATED CODE START
+        # Same whitelist as the developer list: users with no role or another role are not developers
+        from data.analytics.identity_resolver import get_developer_user_emails_expanded
+        developer_emails = get_developer_user_emails_expanded(tenant=getattr(request.user, 'tenant', None))
+        registered_user_emails = [e for e in registered_user_emails if e and e.strip().lower() in developer_emails]
+        # AI GENERATED CODE END
+
         base_qs = base_qs.filter(developer_email__in=registered_user_emails).exclude(developer_email__in=list(exclude_emails))
         
         if project_id:
@@ -40,7 +47,9 @@ class LeaderboardView(APIView):
         # 3. Most PRs Reviewed
         reviewer_winners = base_qs.values('developer_email').annotate(
             score=Sum('prs_reviewed')
-        ).order_by('-score')[:10]
+        # AI GENERATED CODE START
+        ).filter(score__gt=0).order_by('-score')[:10]  # no reviews, no award
+        # AI GENERATED CODE END
 
         # 4. Highest Subjective AI Usage
         ai_winners = base_qs.values('developer_email').annotate(
