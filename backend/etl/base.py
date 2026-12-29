@@ -3,6 +3,7 @@ from typing import Dict, Any, List, Optional, Callable
 import logging
 # AI GENERATED CODE START
 import re
+import requests
 # AI GENERATED CODE END
 from django.db.models import Q
 
@@ -25,6 +26,40 @@ def _names_role(title: str, keywords) -> bool:
 # AI GENERATED CODE END
 
 
+# AI GENERATED CODE START
+# What an admin sees when a sync fails. Fixed texts only: a raw error can hold the response body or a token.
+SYNC_FAILURE_REASONS = {
+    401: "The token is invalid or has expired (401). Add a new token and retry.",
+    403: "The token does not have the required permission (403).",
+    404: "The project, board or repository was not found (404).",
+    429: "The source is limiting requests (429). Retry after some time.",
+    'no_repo': "No repository is selected for this source. Select one and retry.",
+    'timeout': "The source did not respond in time (timeout). Retry after some time.",
+    'connection': "Could not connect to the source. Check the URL and retry.",
+    'other': "The sync could not be completed because of an unexpected error. Retry, or contact support.",
+}
+
+
+class SyncError(Exception):
+    """A sync that did not get all its data. `status`: HTTP status or a key above. Its text is always safe to show."""
+
+    def __init__(self, status):
+        status = 401 if status == 203 else status  # Azure DevOps answers 203 + a sign-in page to a bad token
+        super().__init__(SYNC_FAILURE_REASONS.get(status, f"The source returned an error ({status}). Retry after some time."))
+
+
+def sync_failure_reason(error) -> str:
+    """The fixed text for any exception that ended a sync."""
+    if isinstance(error, SyncError):
+        return str(error)
+    if isinstance(error, requests.Timeout):
+        return SYNC_FAILURE_REASONS['timeout']
+    if isinstance(error, requests.ConnectionError):
+        return SYNC_FAILURE_REASONS['connection']
+    return SYNC_FAILURE_REASONS['other']
+# AI GENERATED CODE END
+
+
 class BaseConnector(ABC):
     """
     Abstract base class for all source connectors (Jira, ClickUp, ADO, etc.)
@@ -38,6 +73,39 @@ class BaseConnector(ABC):
         from data.analytics.identity_resolver import IdentityResolver
         self.identity_resolver = IdentityResolver()
         self.identity_resolver.load()
+
+    # AI GENERATED CODE START
+    _sync_error = None  # first required API call that failed in this sync
+
+    def _fetch(self, url: str, ok: tuple = (), json=None, **kwargs):
+        """
+        GET (POST when `json` is given) that the sync needs. A failure is remembered, so the sync can go on with
+        the rest and still end as failed in _finish_sync(). `ok`: statuses that are normal for this call.
+        """
+        try:
+            if json is None:
+                resp = requests.get(url, timeout=60, **kwargs)
+            else:
+                resp = requests.post(url, json=json, timeout=60, **kwargs)
+        except requests.RequestException as e:
+            self._sync_error = self._sync_error or e
+            raise
+        # GitHub also reports its rate limit as 403. More calls would only be refused too, so stop here.
+        limited = resp.status_code == 429 or resp.status_code == 403 and (
+            resp.headers.get('X-RateLimit-Remaining') == '0' or 'Retry-After' in resp.headers)
+        if limited and 429 not in ok:
+            self._sync_error = self._sync_error or SyncError(429)
+            raise self._sync_error
+        if resp.status_code != 200 and resp.status_code not in ok:
+            logger.warning("Sync call failed: HTTP %s %s", resp.status_code, url.split('?')[0])
+            self._sync_error = self._sync_error or SyncError(resp.status_code)
+        return resp
+
+    def _finish_sync(self):
+        """Last line of every sync(): "success" only if every required call worked."""
+        if self._sync_error:
+            raise self._sync_error
+    # AI GENERATED CODE END
 
     @abstractmethod
     def test_connection(self) -> bool:

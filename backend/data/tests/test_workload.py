@@ -613,6 +613,29 @@ class TeamWorkloadWindowTest(TenantTestCase):
         return {r['email']: r for r in AssigneeDistributionView.as_view()(request).data}
 
     # AI GENERATED CODE START
+    def test_old_sprint_warning_uses_sprint_month_not_today(self):
+        veda, src = self.project('VEDA')
+        old = self.sprint(src, 100)  # before Raj joined VEDA
+        self.items(src, old, 'raj@x.test', 16)
+        self.allocate('raj@x.test', veda, 70)  # joined this month
+        raj = self.get({'project_id': str(veda.id), 'sprint_ids': str(old.id)})['raj@x.test']
+        self.assertEqual(raj['allocation_warning'],
+                         f'No allocation on VEDA in {old.start_date:%b %Y}. Workload status may not be accurate.')
+        self.assertEqual(raj['allocation_note'], 'Counted at 100%')  # nothing elsewhere that month
+
+    def test_old_sprint_note_shows_share_left_by_other_projects(self):
+        veda, src = self.project('VEDA')
+        ocs, _ = self.project('OCS')
+        old = self.sprint(src, 100)
+        self.items(src, old, 'raj@x.test', 3)
+        offset = (old.start_date.year - self.now.year) * 12 + old.start_date.month - self.now.month
+        self.allocate('raj@x.test', ocs, 30, month_offset=offset)  # OCS 30% in the sprint's month
+        self.allocate('raj@x.test', veda, 70)  # joined VEDA this month
+        raj = self.get({'project_id': str(veda.id), 'sprint_ids': str(old.id)})['raj@x.test']
+        self.assertEqual(raj['allocation_note'], 'Avg 70% on VEDA')  # 100% - OCS 30%, as the capacity used
+    # AI GENERATED CODE END
+
+    # AI GENERATED CODE START
     def test_all_projects_skips_sprints_before_joining_without_items(self):
         veda, src = self.project('VEDA')
         self.sprint(src, 75)  # before Raj joined VEDA, no items of his
@@ -677,6 +700,11 @@ class TeamWorkloadWindowTest(TenantTestCase):
         item(jira, sj, 'task', item(jira, sj, 'story'))  # Jira story + sub-task: story only
         item(ado, sa, 'task', item(ado, sa, 'issue'))  # ADO issue + task: both
         self.assertEqual(self.get({'project_id': project.id})['dev@x.test']['in_progress'], 3)
+        # AI GENERATED CODE START
+        bug = item(ado, sa, 'bug', item(ado, sa, 'issue'))  # ADO issue + bug under it: both
+        item(ado, sa, 'task', item(ado, sa, 'task', bug))  # ADO tasks breaking down a bug: neither
+        self.assertEqual(self.get({'project_id': project.id})['dev@x.test']['in_progress'], 5)
+        # AI GENERATED CODE END
 
     def test_jira_carried_over_open_issue_counts_in_window(self):
         from data.models import Sprint, WorkItem

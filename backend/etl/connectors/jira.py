@@ -2,7 +2,10 @@ from typing import Dict, Any, List, Optional, Callable
 import requests
 import base64
 import re
-from ..base import BaseConnector
+# AI GENERATED CODE START
+from ..base import BaseConnector, SyncError
+from data.analytics.velocity import effort_fields
+# AI GENERATED CODE END
 from data.models import WorkItem, Sprint
 from django.utils import timezone
 from datetime import datetime, time
@@ -100,6 +103,11 @@ class JiraConnector(BaseConnector):
             jql = f"project = '{project_key}'" if project_key else "order by updated desc"
             
             report(10, f"Starting Jira sync with JQL: {jql}")
+            # AI GENERATED CODE START
+            # Jira can answer a search made with a bad token as an anonymous user: 200 and no issues. This call says 401.
+            self._fetch(f"{self.base_url.rstrip('/')}/rest/api/3/myself", headers=headers)
+            self._finish_sync()
+            # AI GENERATED CODE END
             
             # 0. Sync Sprints first
             report(15, "Discovering Jira Agile boards and Sprints...")
@@ -111,7 +119,9 @@ class JiraConnector(BaseConnector):
                 else:
                     boards_url = f"{self.base_url.rstrip('/')}/rest/agile/1.0/board"
                     boards_params = {'projectKeyOrId': project_key} if project_key else {}
-                    boards_resp = requests.get(boards_url, headers=headers, params=boards_params)
+                    # AI GENERATED CODE START
+                    boards_resp = self._fetch(boards_url, headers=headers, params=boards_params)
+                    # AI GENERATED CODE END
                     boards = boards_resp.json().get('values', []) if boards_resp.status_code == 200 else []
                 
                 for board in boards:
@@ -126,7 +136,10 @@ class JiraConnector(BaseConnector):
                             'startAt': s_start_at,
                             'maxResults': s_max_results
                         }
-                        sprints_resp = requests.get(sprints_url, headers=headers, params=sprints_params)
+                        # AI GENERATED CODE START
+                        # 400: a Kanban board has no sprints.
+                        sprints_resp = self._fetch(sprints_url, headers=headers, params=sprints_params, ok=(400,))
+                        # AI GENERATED CODE END
                         if sprints_resp.status_code == 200:
                             sprints_data = sprints_resp.json()
                             sprints = sprints_data.get('values', [])
@@ -159,6 +172,9 @@ class JiraConnector(BaseConnector):
                             break
             except Exception as e:
                 logger.warning(f"Failed to sync Jira sprints: {e}")
+                # AI GENERATED CODE START
+                self._sync_error = self._sync_error or e
+                # AI GENERATED CODE END
             
             # Dynamically build the exact list of fields to fetch to speed up search API
             config_mapping = self.config.get('field_mapping', {})
@@ -169,7 +185,10 @@ class JiraConnector(BaseConnector):
                 'parent',             # Get subtask parent relationship fields
                 'customfield_10016',  # Standard Story Points field fallback
                 'customfield_10020',  # Standard Sprint field fallback
-                'customfield_10403'   # Standard AI Usage (%) field fallback
+                'customfield_10403',  # Standard AI Usage (%) field fallback
+                # AI GENERATED CODE START
+                'timeoriginalestimate', 'timespent', 'duedate',  # planned effort (data/analytics/velocity.py)
+                # AI GENERATED CODE END
             ]
             for custom_field_key in [
                 'pr_link_id', 'ac_quality_id', 'reviewer_dmt_signoff_id', 
@@ -185,6 +204,9 @@ class JiraConnector(BaseConnector):
             batch_size = 50
             start_at = 0
             is_last = False
+            # AI GENERATED CODE START
+            page_token = None
+            # AI GENERATED CODE END
             
             board_id = self.config.get('board_id')
             
@@ -202,10 +224,18 @@ class JiraConnector(BaseConnector):
                 }
                 if not board_id:
                     params['jql'] = jql
+                    # AI GENERATED CODE START
+                    del params['startAt']  # /search/jql ignores it and sends page 1 again
+                    if page_token:
+                        params['nextPageToken'] = page_token
+                    # AI GENERATED CODE END
                 
-                resp = requests.get(url, headers=headers, params=params)
+                # AI GENERATED CODE START
+                resp = self._fetch(url, headers=headers, params=params)
                 if resp.status_code != 200:
-                    raise Exception(f"Failed to search Jira issues: {resp.text}")
+                    logger.error(f"Failed to search Jira issues: {resp.text[:500]}")
+                    self._finish_sync()
+                # AI GENERATED CODE END
                 
                 data = resp.json()
                 issues = data.get('issues', [])
@@ -215,6 +245,14 @@ class JiraConnector(BaseConnector):
                 if is_last is None:
                     total_val = data.get('total', 0)
                     is_last = (start_at + len(issues) >= total_val)
+                # AI GENERATED CODE START
+                if not board_id:
+                    last_token, page_token = page_token, data.get('nextPageToken')
+                    more = bool(page_token) and page_token != last_token
+                    if not more and data.get('isLast') is False:  # more pages exist, but no way to ask for them
+                        self._sync_error = self._sync_error or SyncError('other')
+                    is_last = not more
+                # AI GENERATED CODE END
                 
                 if not issues:
                     break
@@ -237,6 +275,9 @@ class JiraConnector(BaseConnector):
             # 3. Post-sync: Infer assignees from PRs for unassigned work items
             self._infer_unassigned_assignees(source_id)
             self._notify_compliance(source_id)
+            # AI GENERATED CODE START
+            self._finish_sync()
+            # AI GENERATED CODE END
     
             report(100, f"Sync complete. Processed {item_count} items.")
             return {'item_count': item_count}
@@ -564,6 +605,9 @@ class JiraConnector(BaseConnector):
             'started_at': started_at,
             'resolved_at': resolved_at,
             'raw_source_data': issue,
+            # AI GENERATED CODE START
+            **effort_fields('jira', issue, self.config),
+            # AI GENERATED CODE END
         }
 
         # Run non-blocking compliance check

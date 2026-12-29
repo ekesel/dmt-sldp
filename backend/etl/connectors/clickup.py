@@ -1,7 +1,10 @@
 from typing import Dict, Any, List, Optional, Callable
 import requests
 import time
-from ..base import BaseConnector
+# AI GENERATED CODE START
+from ..base import BaseConnector, SyncError
+from data.analytics.velocity import effort_fields
+# AI GENERATED CODE END
 from data.models import WorkItem, Sprint
 from django.utils import timezone
 from datetime import datetime
@@ -100,9 +103,10 @@ class ClickupConnector(BaseConnector):
 
         # 1. Get Teams (Workspaces)
         report(25, "Fetching ClickUp workspaces...")
-        teams_resp = requests.get(f"{self.base_url}/team", headers=headers)
-        if teams_resp.status_code != 200:
-             raise Exception(f"Failed to fetch ClickUp teams: {teams_resp.text}")
+        # AI GENERATED CODE START
+        teams_resp = self._get_with_retry(f"{self.base_url}/team", headers)
+        self._finish_sync()  # nothing can be read without the workspace
+        # AI GENERATED CODE END
              
         teams = teams_resp.json().get('teams', [])
         if not teams:
@@ -115,9 +119,10 @@ class ClickupConnector(BaseConnector):
 
         # 2. Get Spaces
         report(30, f"Fetching spaces for workspace {team['name']}...")
-        spaces_resp = requests.get(f"{self.base_url}/team/{team_id}/space", headers=headers)
-        if spaces_resp.status_code != 200:
-            raise Exception(f"Failed to fetch ClickUp spaces: {spaces_resp.text}")
+        # AI GENERATED CODE START
+        spaces_resp = self._get_with_retry(f"{self.base_url}/team/{team_id}/space", headers)
+        self._finish_sync()
+        # AI GENERATED CODE END
         
         spaces = spaces_resp.json().get('spaces', [])
         
@@ -130,7 +135,9 @@ class ClickupConnector(BaseConnector):
             report(30 + int((i/len(spaces)) * 15), f"Scanning space: {space['name']}...")
             
             # 3. Get Folders -> Lists
-            folders_resp = requests.get(f"{self.base_url}/space/{space_id}/folder", headers=headers)
+            # AI GENERATED CODE START
+            folders_resp = self._get_with_retry(f"{self.base_url}/space/{space_id}/folder", headers)
+            # AI GENERATED CODE END
             if folders_resp.status_code == 200:
                 folders = folders_resp.json().get('folders', [])
                 print(f"Space {space['name']} has {len(folders)} folders.")
@@ -175,7 +182,9 @@ class ClickupConnector(BaseConnector):
                             sprint_lists[lst['id']] = sprint_obj
             
             # 4. Get Folderless Lists
-            lists_resp = requests.get(f"{self.base_url}/space/{space_id}/list", headers=headers)
+            # AI GENERATED CODE START
+            lists_resp = self._get_with_retry(f"{self.base_url}/space/{space_id}/list", headers)
+            # AI GENERATED CODE END
             if lists_resp.status_code == 200:
                 lists = lists_resp.json().get('lists', [])
                 all_lists.extend(lists)
@@ -193,7 +202,9 @@ class ClickupConnector(BaseConnector):
             while True:
                 url = f"{self.base_url}/list/{list_id}/task?subtasks=true&include_closed=true&page={page}&limit={limit}"
                 tasks_resp = self._get_with_retry(url, headers)
-                if tasks_resp is None or tasks_resp.status_code != 200:
+                # AI GENERATED CODE START
+                if tasks_resp.status_code != 200:
+                # AI GENERATED CODE END
                     break
 
                 tasks_data = tasks_resp.json()
@@ -226,23 +237,34 @@ class ClickupConnector(BaseConnector):
         # 8. Post-Sync: Infer assignees from PRs for unassigned work items
         self._infer_unassigned_assignees(source_id)
         self._notify_compliance(source_id)
+        # AI GENERATED CODE START
+        self._finish_sync()
+        # AI GENERATED CODE END
 
         report(100, f"Sync complete. Processed {item_count} items.")
         return {'item_count': item_count}
 
     def _get_with_retry(self, url: str, headers: dict, max_retries: int = 3):
-        """Perform a GET with automatic retry on 429 rate-limit responses."""
+        """Perform a GET with automatic retry on rate limits (429) and ClickUp's own short server errors (5xx)."""
+        # AI GENERATED CODE START
+        retry_on = (429, 500, 502, 503, 504)
+        # AI GENERATED CODE END
         for attempt in range(max_retries):
-            resp = requests.get(url, headers=headers)
-            if resp.status_code == 429:
-                retry_after = int(resp.headers.get('Retry-After', 10))
+            # AI GENERATED CODE START
+            resp = self._fetch(url, headers=headers, ok=retry_on)
+            if resp.status_code in retry_on:
+                retry_after = int(resp.headers.get('Retry-After', 10 if resp.status_code == 429 else 1))
+                # AI GENERATED CODE END
                 wait = retry_after + attempt * 5
-                logger.warning(f"ClickUp rate limit hit, waiting {wait}s before retry {attempt + 1}/{max_retries}")
+                logger.warning(f"ClickUp answered {resp.status_code}, waiting {wait}s before retry {attempt + 1}/{max_retries}")
                 time.sleep(wait)
                 continue
             return resp
         logger.error(f"ClickUp request failed after {max_retries} retries: {url}")
-        return None
+        # AI GENERATED CODE START
+        self._sync_error = self._sync_error or SyncError(resp.status_code)
+        return resp
+        # AI GENERATED CODE END
 
     def _post_sync_linking(self, source_id: int):
         """
@@ -677,6 +699,9 @@ class ClickupConnector(BaseConnector):
             'resolved_at': resolved_at,
             'started_at': started_at,  # was computed but never saved, so cycle time fell back to created_at
             'raw_source_data': task,
+            # AI GENERATED CODE START
+            **effort_fields('clickup', task, self.config),
+            # AI GENERATED CODE END
             'ac_quality': ac_quality_db,
             'reviewer_dmt_signoff': reviewer_signoff,
             'unit_testing_status': unit_testing_status_db,

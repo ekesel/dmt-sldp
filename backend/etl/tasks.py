@@ -27,15 +27,17 @@ def extract_source_data(source_id: int):
         stats = connector.sync(source.project.tenant.id, source.id)
         
         # Update status
-        source.last_sync_status = 'success'
-        source.last_sync_at = timezone.now()
-        source.save()
+        # AI GENERATED CODE START
+        from configuration.tasks import record_sync_success
+        record_sync_success(source)
+        # AI GENERATED CODE END
         
         return stats
         
     except Exception as e:
         logger.error(f"Extraction failed: {str(e)}")
         if source:
-            source.last_sync_status = 'failed'
-            source.last_error_message = str(e)
-            source.save()
+            # AI GENERATED CODE START
+            from configuration.tasks import record_sync_failure
+            record_sync_failure(source.id, e)
+            # AI GENERATED CODE END

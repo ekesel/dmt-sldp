@@ -52,7 +52,13 @@ def workload_items(qs, settings):
     if not settings['count_subtasks']:
         # Azure DevOps Tasks/Bugs under an Issue/Story are the actual work items there, not sub-tasks.
         ado = SourceConfiguration.objects.filter(source_type__in=['azure_devops', 'azure_boards']).values('id')
-        qs = qs.filter(Q(parent__isnull=True) | Q(parent__item_type='epic') | Q(source_config_id__in=ado))
+        # AI GENERATED CODE START
+        # But a Task under a Bug or another Task is a breakdown of it: counting both counts the same work twice.
+        ado_breakdown = Q(item_type='task') & Q(parent__item_type__in=['bug', 'task'])
+        qs = qs.filter(
+            Q(parent__isnull=True) | Q(parent__item_type='epic') | (Q(source_config_id__in=ado) & ~ado_breakdown)
+        )
+        # AI GENERATED CODE END
     return qs
 
 
@@ -441,7 +447,9 @@ def allocation_warning(allocations, unset_project=None, gaps=None):
     if gaps:
         parts.append(f'No allocation in {gaps_text(gaps)} but has work in these sprints')
     if unset_project:
-        parts.append(f'No allocation on {unset_project} (counted at 100%)')
+        # AI GENERATED CODE START
+        parts.append(f'No allocation on {unset_project}')  # e.g. 'VEDA in May 2026'
+        # AI GENERATED CODE END
     elif not allocations and not gaps:
         parts.append('No allocation set (counted at 100%)')
     total = sum(a['percent'] for a in allocations)

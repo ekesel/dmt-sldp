@@ -5,10 +5,14 @@ import base64
 import re
 # AI GENERATED CODE END
 from ..base import BaseConnector
+from data.analytics.velocity import effort_fields
 import logging
 from urllib.parse import urlparse, unquote, quote
 from django.utils import timezone
 from datetime import datetime, timezone as dt_timezone  # 'Z' strings are UTC, not server-local
+# AI GENERATED CODE START
+from configuration.models import SourceConfiguration
+# AI GENERATED CODE END
 from data.models import Sprint, WorkItem, PullRequest, PullRequestStatus, PullRequestReviewer, Commit
 from users.resolver import UserResolver
 from etl.transformers import ComplianceEngine
@@ -19,6 +23,9 @@ logger = logging.getLogger(__name__)
 
 class AzureDevOpsConnector(BaseConnector):
     _compliance_exempt_types = ('task',)
+    # AI GENERATED CODE START
+    _boards_ok = _repos_ok = ()  # statuses accepted from the part this source is not for, see sync()
+    # AI GENERATED CODE END
 
     def __init__(self, config: Dict[str, Any]):
         super().__init__(config)
@@ -180,12 +187,21 @@ class AzureDevOpsConnector(BaseConnector):
         else:
             # Fetch all projects
             url = f"{self.api_base}/_apis/projects?api-version=6.0"
-            resp = requests.get(url, headers=headers)
-            if resp.status_code != 200:
-                 raise Exception(f"Failed to fetch projects: {resp.text}")
+            # AI GENERATED CODE START
+            resp = self._fetch(url, headers=headers)
+            self._finish_sync()
+            # AI GENERATED CODE END
             projects_to_sync = resp.json().get('value', [])
 
         total_projects = len(projects_to_sync)
+
+        # AI GENERATED CODE START
+        # What this source is for: a Git source must read repos, a Boards source must read work items. Having no
+        # access to the other one is normal (a token with only Code or only Work Items permission).
+        is_git = SourceConfiguration.objects.filter(id=source_id, source_type='azure_devops_git').exists()
+        no_access = (203, 401, 403, 404)
+        self._boards_ok, self._repos_ok = (no_access, ()) if is_git else ((), no_access)
+        # AI GENERATED CODE END
 
         for i, project in enumerate(projects_to_sync):
             p_name = project['name']
@@ -217,6 +233,9 @@ class AzureDevOpsConnector(BaseConnector):
         # 6. Post-sync: Infer assignees from PRs for unassigned work items
         self._infer_unassigned_assignees(source_id)
         self._notify_compliance(source_id)
+        # AI GENERATED CODE START
+        self._finish_sync()
+        # AI GENERATED CODE END
 
         return {'item_count': item_count}
 
@@ -384,7 +403,9 @@ class AzureDevOpsConnector(BaseConnector):
         teams = []
         teams_url = f"{self.api_base}/_apis/projects/{quote(project_name)}/teams?api-version=6.0"
         try:
-            teams_resp = requests.get(teams_url, headers=headers)
+            # AI GENERATED CODE START
+            teams_resp = requests.get(teams_url, headers=headers, timeout=60)
+            # AI GENERATED CODE END
             if teams_resp.status_code == 200:
                 teams = teams_resp.json().get('value', [])
         except Exception as e:
@@ -414,7 +435,10 @@ class AzureDevOpsConnector(BaseConnector):
             url = f"{self.api_base}/{quote(project_name)}/{quote(team_name)}/_apis/work/teamsettings/iterations?api-version=6.0"
             
             try:
-                resp = requests.get(url, headers=headers)
+                # AI GENERATED CODE START
+                # 404: the default "<project> Team" may not exist.
+                resp = self._fetch(url, headers=headers, ok=(404, *self._boards_ok))
+                # AI GENERATED CODE END
                 if resp.status_code == 200:
                     iterations = resp.json().get('value', [])
                     if not iterations:
@@ -455,6 +479,9 @@ class AzureDevOpsConnector(BaseConnector):
                         synced_iteration_ids.add(it_id)
             except Exception as e:
                 logger.warning(f"Failed to sync sprints for team {team_name} in {project_name}: {e}")
+                # AI GENERATED CODE START
+                self._sync_error = self._sync_error or e
+                # AI GENERATED CODE END
 
         if team_filtered and synced_iteration_ids:
             # Other teams' iterations synced before the filter: keep them (items may link to them),
@@ -471,7 +498,9 @@ class AzureDevOpsConnector(BaseConnector):
             "query": f"Select [System.Id] From WorkItems WHERE [System.TeamProject] = '{project_name}'"
         }
         
-        wiql_resp = requests.post(wiql_url, headers=headers, json=query)
+        # AI GENERATED CODE START
+        wiql_resp = self._fetch(wiql_url, headers=headers, json=query, ok=self._boards_ok)
+        # AI GENERATED CODE END
         if wiql_resp.status_code != 200:
             logger.error(f"WIQL failed for {project_name}: {wiql_resp.text}")
             return 0
@@ -492,7 +521,9 @@ class AzureDevOpsConnector(BaseConnector):
             # Remove the &fields= parameter so ADO returns all custom fields for compliance checking
             details_url = f"{self.api_base}/{quote(project_name)}/_apis/wit/workitems?ids={ids_str}&$expand=relations&api-version=6.0"
             
-            d_resp = requests.get(details_url, headers=headers)
+            # AI GENERATED CODE START
+            d_resp = self._fetch(details_url, headers=headers)
+            # AI GENERATED CODE END
             if d_resp.status_code == 200:
                 items = d_resp.json().get('value', [])
                 for item in items:
@@ -531,6 +562,11 @@ class AzureDevOpsConnector(BaseConnector):
         # Shipped or waiting only on the release: the work is done, whatever category the process gives it.
         if any(word in state.lower() for word in ('ready for deployment', 'ready for release', 'deployed')):
             return 'done'
+        # AI GENERATED CODE START
+        # Approved by the dev but not finished, even on a board whose process files it under Resolved.
+        if state.strip().lower() == 'dev approved':
+            return 'in_progress'
+        # AI GENERATED CODE END
         category = self._state_categories(project_name, work_item_type).get(state.lower()) if project_name else None
         if category in self.STATE_CATEGORY_TO_STATUS:
             return self.STATE_CATEGORY_TO_STATUS[category]
@@ -738,6 +774,9 @@ class AzureDevOpsConnector(BaseConnector):
             'started_at': started_at,
             'resolved_at': resolved_at,
             'raw_source_data': item,
+            # AI GENERATED CODE START
+            **effort_fields('azure_devops', item),
+            # AI GENERATED CODE END
             'ac_quality': ac_quality_db,
             'unit_testing_status': unit_testing_db,
             'reviewer_dmt_signoff': reviewer_signoff,
@@ -780,11 +819,16 @@ class AzureDevOpsConnector(BaseConnector):
         """
         # Get Repos
         repos_url = f"{self.api_base}/{quote(project_name)}/_apis/git/repositories?api-version=6.0"
-        repos_resp = requests.get(repos_url, headers=headers)
+        # AI GENERATED CODE START
+        repos_resp = self._fetch(repos_url, headers=headers, ok=self._repos_ok)
+        # AI GENERATED CODE END
         if repos_resp.status_code != 200:
             return 
             
-        repos = repos_resp.json().get('value', [])
+        # AI GENERATED CODE START
+        # A disabled repository answers every call with an error, and an empty one has no commits to list.
+        repos = [r for r in repos_resp.json().get('value', []) if not r.get('isDisabled') and r.get('size') != 0]
+        # AI GENERATED CODE END
         total_repos = len(repos)
         
         for i, repo in enumerate(repos):
@@ -795,7 +839,9 @@ class AzureDevOpsConnector(BaseConnector):
             from datetime import timedelta
             since = (timezone.now() - timedelta(days=180)).strftime('%Y-%m-%dT%H:%M:%SZ')
             prs_url = f"{self.api_base}/{quote(project_name)}/_apis/git/repositories/{repo_id}/pullrequests?searchCriteria.status=all&searchCriteria.minTime={since}&$top=500&api-version=6.0"
-            prs_resp = requests.get(prs_url, headers=headers)
+            # AI GENERATED CODE START
+            prs_resp = self._fetch(prs_url, headers=headers)
+            # AI GENERATED CODE END
             if prs_resp.status_code == 200:
                 prs = prs_resp.json().get('value', [])
                 total_prs = len(prs)
@@ -808,6 +854,10 @@ class AzureDevOpsConnector(BaseConnector):
                         self._process_pr(pr, repo_name, repo_id, project_name, source_id, headers)
                     except Exception as e:
                         print(f"ERROR: Failed to process PR {pr.get('pullRequestId')}: {e}")
+                    # AI GENERATED CODE START
+                    # Outside the try: a rate limit must stop the sync, not be asked again for every PR.
+                    self._sync_pr_commits(str(pr['pullRequestId']), repo_name, repo_id, project_name, source_id, headers)
+                    # AI GENERATED CODE END
             
             # Sync Commits for this repo
             self._sync_commits(repo_name, repo_id, project_name, source_id, headers)
@@ -816,48 +866,89 @@ class AzureDevOpsConnector(BaseConnector):
         """
         Fetch commits for a specific repository.
         """
-        # We fetch the top 200 commits. In a real production system, this would use pagination 
-        # and date filtering based on the last sync time.
-        commits_url = f"{self.api_base}/{quote(project_name)}/_apis/git/repositories/{repo_id}/commits?searchCriteria.top=200&api-version=6.0"
-        resp = requests.get(commits_url, headers=headers)
-        
-        if resp.status_code == 200:
-            commits = resp.json().get('value', [])
-            for commit in commits:
-                commit_id = commit.get('commitId')
-                author = commit.get('author', {})
-                email = author.get('email')
-                name = author.get('name')
-                message = commit.get('comment', '')
-                date_str = author.get('date')
+        # AI GENERATED CODE START
+        # Every commit of the last 180 days (same window as the PRs above), page by page.
+        from datetime import timedelta
+        since = (timezone.now() - timedelta(days=180)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        page_size = 1000
+        commits = {}  # commitId -> commit
+        while True:
+            commits_url = (
+                f"{self.api_base}/{quote(project_name)}/_apis/git/repositories/{repo_id}/commits"
+                f"?searchCriteria.fromDate={since}&searchCriteria.$top={page_size}&searchCriteria.$skip={len(commits)}&api-version=6.0"
+            )
+            resp = self._fetch(commits_url, headers=headers)
+            if resp.status_code != 200:
+                # Keep the pages we have; the next sync asks for the whole window again.
+                logger.warning(f"Failed to fetch commits for {repo_name} after {len(commits)}: {resp.status_code}")
+                break
+            batch = resp.json().get('value', [])
+            new = {c['commitId']: c for c in batch if c.get('commitId') not in commits}
+            if not new:  # not "fewer than page_size": the server may cap a page below what we ask for
+                break
+            commits.update(new)
+
+        for commit in commits.values():
+            self._save_commit(commit, repo_name, source_id)
+
+    def _sync_pr_commits(self, pr_id: str, repo_name: str, repo_id: str, project_name: str, source_id: int, headers: Dict):
+        """
+        Commits of one PR, merged or not (as for GitHub): _sync_commits lists the repository without naming a branch.
+        """
+        # ponytail: one more call per PR on every sync; skip PRs closed before the last sync if that gets slow.
+        url = (f"{self.api_base}/{quote(project_name)}/_apis/git/repositories/{repo_id}/pullRequests/{pr_id}/commits"
+               f"?$top=1000&api-version=6.0")
+        seen, token = set(), None
+        while True:
+            resp = self._fetch(url + (f"&continuationToken={quote(str(token))}" if token else ''), headers=headers)
+            if resp.status_code != 200:
+                return  # noted by _fetch; the next sync asks again
+            new = [c for c in resp.json().get('value', []) if c.get('commitId') and c['commitId'] not in seen]
+            for commit in new:
+                seen.add(commit['commitId'])
+                self._save_commit(commit, repo_name, source_id)
+            token = resp.headers.get('x-ms-continuationtoken')
+            if not new or not token:
+                return
+
+    def _save_commit(self, commit: Dict, repo_name: str, source_id: int):
+        # AI GENERATED CODE END
+        commit_id = commit.get('commitId')
+        author = commit.get('author', {})
+        # AI GENERATED CODE START
+        email = author.get('email') or ''
+        name = author.get('name') or ''
+        # AI GENERATED CODE END
+        message = commit.get('comment', '')
+        date_str = author.get('date')
                 
-                committed_at = self._parse_date(date_str) or timezone.now()
+        committed_at = self._parse_date(date_str) or timezone.now()
                 
-                # ADO commits API doesn't always return line changes in the list view without a separate call.
-                # We'll default to 0 for these unless we do deep analysis.
-                additions = 0
-                deletions = 0
-                change_counts = commit.get('changeCounts')
-                if change_counts:
-                    additions = change_counts.get('Add', 0) + change_counts.get('Edit', 0)
-                    deletions = change_counts.get('Delete', 0)
+        # ADO commits API doesn't always return line changes in the list view without a separate call.
+        # We'll default to 0 for these unless we do deep analysis.
+        additions = 0
+        deletions = 0
+        change_counts = commit.get('changeCounts')
+        if change_counts:
+            additions = change_counts.get('Add', 0) + change_counts.get('Edit', 0)
+            deletions = change_counts.get('Delete', 0)
                     
-                resolved_author = UserResolver.resolve_by_identity('azure_devops', email)
+        resolved_author = UserResolver.resolve_by_identity('azure_devops', email)
                 
-                Commit.objects.update_or_create(
-                    external_id=commit_id,
-                    source_config_id=source_id,
-                    defaults={
-                        'repository_name': repo_name,
-                        'author_email': self.identity_resolver.resolve(email),
-                        'author_name': name,
-                        'resolved_author': resolved_author,
-                        'message': message[:2000],  # Truncate if extremely long
-                        'committed_at': committed_at,
-                        'additions': additions,
-                        'deletions': deletions
-                    }
-                )
+        Commit.objects.update_or_create(
+            external_id=commit_id,
+            source_config_id=source_id,
+            defaults={
+                'repository_name': repo_name,
+                'author_email': self.identity_resolver.resolve(email),
+                'author_name': name,
+                'resolved_author': resolved_author,
+                'message': message[:2000],  # Truncate if extremely long
+                'committed_at': committed_at,
+                'additions': additions,
+                'deletions': deletions
+            }
+        )
 
     def _process_pr(self, pr: Dict, repo_name: str, repo_id: str, project_name: str, source_id: int, headers: Dict):
         pr_id = str(pr['pullRequestId'])
@@ -899,6 +990,12 @@ class AzureDevOpsConnector(BaseConnector):
                     logger.info(f"Analyzed ADO PR {pr_id}: {ai_data['percent']}% AI ({ai_data['ai_lines']}/{ai_data['total_lines']} lines)")
                 else:
                     ai_data = {'ai_lines': 0, 'total_lines': 0, 'percent': 0.0}
+            # AI GENERATED CODE START
+            except requests.RequestException as e:  # no AI % saved, so the next sync tries again
+                logger.warning(f"No answer for the diff of ADO PR {pr_id}: {type(e).__name__}")
+                self._sync_error = self._sync_error or e
+                ai_data = {'ai_lines': None, 'total_lines': None, 'percent': None}
+            # AI GENERATED CODE END
             except Exception as e:
                 logger.error(f"Failed to analyze ADO PR {pr_id} diff: {e}")
                 ai_data = {'ai_lines': 0, 'total_lines': 0, 'percent': 0.0}
@@ -927,6 +1024,10 @@ class AzureDevOpsConnector(BaseConnector):
         )
         
         reviewers = pr.get('reviewers', [])
+        # AI GENERATED CODE START
+        vote_dates = None  # read only when a vote needs its date (one extra API call per PR)
+        saved = {r.reviewer_email: r for r in PullRequestReviewer.objects.filter(pull_request=pr_obj)}
+        # AI GENERATED CODE END
         for reviewer in reviewers:
             rev_email = reviewer.get('uniqueName')
             if not rev_email:
@@ -934,9 +1035,21 @@ class AzureDevOpsConnector(BaseConnector):
                 
             rev_name = reviewer.get('displayName', '')
             vote = reviewer.get('vote', 0)
-            # vote != 0 means reviewer actually acted (approved/rejected/suggested)
-            # vote == 0 means assigned but not yet acted — use created_at as assignment time
-            reviewed_at = updated_at if vote != 0 else created_at
+            # AI GENERATED CODE START
+            # vote == 0: assigned but not yet acted, so the assignment time (PR creation).
+            # vote != 0: when they voted. The reviewer list has no date; the merge date (or the creation date of an
+            # open PR) is only the fallback, it can fall in another sprint.
+            reviewed_at = created_at
+            if vote != 0:
+                old = saved.get(self.identity_resolver.resolve(rev_email))
+                if (status != 'active' and old and old.vote == vote and old.reviewed_at
+                        and old.reviewed_at not in (created_at, updated_at)):
+                    reviewed_at = old.reviewed_at  # closed PR, real date already saved
+                else:
+                    if vote_dates is None:
+                        vote_dates = self._get_vote_dates(project_name, repo_id, pr_id, headers)
+                    reviewed_at = vote_dates.get((str(reviewer.get('id')).lower(), str(vote))) or updated_at
+            # AI GENERATED CODE END
             resolved_rev = UserResolver.resolve_by_identity('azure_devops', rev_email)
             
             PullRequestReviewer.objects.update_or_create(
@@ -950,6 +1063,38 @@ class AzureDevOpsConnector(BaseConnector):
                 }
             )
 
+    # AI GENERATED CODE START
+    def _get_vote_dates(self, project_name: str, repo_id: str, pr_id: str, headers: Dict) -> Dict:
+        """
+        (reviewer id, vote) -> when they last cast that vote, from the PR's system threads.
+        Empty if the threads cannot be read: a missing date must not stop the PR sync.
+        """
+        url = f"{self.api_base}/{quote(project_name)}/_apis/git/repositories/{repo_id}/pullRequests/{pr_id}/threads?api-version=6.0"
+        try:
+            resp = requests.get(url, headers=headers, timeout=30)
+            if resp.status_code != 200:
+                logger.warning(f"Failed to fetch threads for PR {pr_id}: {resp.status_code}")
+                return {}
+            threads = resp.json().get('value', [])
+        except (requests.RequestException, ValueError) as e:
+            logger.warning(f"Failed to fetch threads for PR {pr_id}: {e}")
+            return {}
+
+        dates = {}
+        for thread in threads:
+            props = {k: v.get('$value') if isinstance(v, dict) else v for k, v in (thread.get('properties') or {}).items()}
+            if props.get('CodeReviewThreadType') != 'VoteUpdate':
+                continue
+            # The voter is an id, or a key into the thread's `identities`.
+            identity = (thread.get('identities') or {}).get(str(props.get('CodeReviewVotedByIdentity'))) or {}
+            voter = props.get('CodeReviewVotedByTfId') or identity.get('id')
+            voted_at = self._parse_date(thread.get('publishedDate'))
+            if voter and voted_at:
+                key = (str(voter).lower(), str(props.get('CodeReviewVoteResult')))
+                dates[key] = max(voted_at, dates.get(key, voted_at))
+        return dates
+    # AI GENERATED CODE END
+
     def _get_pr_diff_text(self, project_name: str, repo_id: str, pr_id: str, headers: Dict) -> str:
         """
         Manually reconstructs a unified diff by comparing blobs of the latest iteration.
@@ -958,7 +1103,9 @@ class AzureDevOpsConnector(BaseConnector):
         
         # 1. Get iterations - we use org-level URL if repo_id is a GUID to be more robust
         iter_url = f"{self.api_base}/_apis/git/repositories/{repo_id}/pullRequests/{pr_id}/iterations?api-version=6.0"
-        resp = requests.get(iter_url, headers=headers)
+        # AI GENERATED CODE START
+        resp = requests.get(iter_url, headers=headers, timeout=60)
+        # AI GENERATED CODE END
         if resp.status_code != 200:
             return ""
             
@@ -971,7 +1118,9 @@ class AzureDevOpsConnector(BaseConnector):
         
         # 2. Get changes for the latest iteration - use $top=1000 to get all files
         changes_url = f"{self.api_base}/_apis/git/repositories/{repo_id}/pullRequests/{pr_id}/iterations/{iter_id}/changes?api-version=6.0&$top=1000"
-        resp = requests.get(changes_url, headers=headers)
+        # AI GENERATED CODE START
+        resp = requests.get(changes_url, headers=headers, timeout=60)
+        # AI GENERATED CODE END
         if resp.status_code != 200:
             return ""
             
@@ -1013,7 +1162,9 @@ class AzureDevOpsConnector(BaseConnector):
         Fetch raw text content of a Git blob.
         """
         url = f"{self.api_base}/_apis/git/repositories/{repo_id}/blobs/{blob_id}?api-version=6.0"
-        resp = requests.get(url, headers=headers)
+        # AI GENERATED CODE START
+        resp = requests.get(url, headers=headers, timeout=60)
+        # AI GENERATED CODE END
         if resp.status_code == 200:
             return resp.text
         return ""
