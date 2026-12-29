@@ -140,8 +140,9 @@ class DeveloperVelocityViewsTest(TenantTestCase):
         self.assertEqual((card['sprint_name'], card['story_points_completed'], len(rows)), ('2 Sprints Selected', 6.5, 2))
         card, *rows = self.metrics(self.alice, sprint_ids=ids('S1')).data
         self.assertEqual((card['sprint_name'], card['story_points_completed'], len(rows)), ('S1', 5, 1))
-        card, *rows = self.metrics(self.alice, sprint_ids=ids('S3')).data  # nothing done there
-        self.assertEqual((card['story_points_completed'], card['dmt_compliance_rate'], rows), (0, None, []))
+        card, *rows = self.metrics(self.alice, sprint_ids=ids('S3')).data  # not in that sprint: N/A, not 0
+        self.assertEqual((card['story_points_completed'], card['items_completed'], card['dmt_compliance_rate'], rows), (None, None, None, []))
+        self.assertEqual(self.comparison(self.alice, sprint_ids=ids('S3')).data['velocity']['you'], None)
         self.assertEqual(self.comparison('bob@example.com', sprint_ids=ids('S2', 'S3')).data['velocity'],
                          {'you': 2, 'team_avg': 3})
 
@@ -160,8 +161,8 @@ class DeveloperVelocityViewsTest(TenantTestCase):
 
     def test_trends_follow_the_pick(self):
         names = lambda **q: [list(p['sprints'].values())[0] for p in self.trends('bob@example.com', **q).data['points']]
-        self.assertEqual(names(), ['S2'])  # S3 is running
-        self.assertEqual(names(sprint_ids='all'), ['S2'])
+        self.assertEqual(names(), ['S1', 'S2'])  # S3 is running
+        self.assertEqual(names(sprint_ids='all'), ['S1', 'S2'])
         self.assertEqual(names(sprint_ids=self.sprints['S3'].id), ['S3'])
 
     def test_all_projects_is_the_last_completed_sprints_of_each_project(self):
