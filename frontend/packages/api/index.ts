@@ -259,13 +259,42 @@ export const getFileUrl = (path: string) => {
   return resultUrl;
 };
 
+function isHtmlDocumentString(value: string): boolean {
+  return /^\s*<(?:!doctype|html|head|body|title|h[1-6]|p|div|pre|section|main)\b/i.test(value);
+}
+
+function getHttpStatusFallbackMessage(status?: number): string {
+  if (status === 404) {
+    return 'Requested resource not found';
+  }
+  if (status === 403) {
+    return 'You do not have permission to perform this action';
+  }
+  if (status === 401) {
+    return 'Authentication required';
+  }
+  if (typeof status === 'number' && status >= 500) {
+    return 'Server error occurred';
+  }
+  return 'An unexpected API error occurred';
+}
+
 function handleApiError(error: unknown): never {
   if (axios.isAxiosError(error)) {
     const axiosErr = error as AxiosError<ApiErrorPayload>;
     const status = axiosErr.response?.status;
     const data: any = axiosErr.response?.data;
+    let rawStringMessage: string | null = null;
+    let htmlFallbackMessage: string | null = null;
+    if (typeof data === 'string' && data.trim()) {
+      if (isHtmlDocumentString(data)) {
+        htmlFallbackMessage = getHttpStatusFallbackMessage(status);
+      } else {
+        rawStringMessage = data.trim();
+      }
+    }
     const message =
-      (typeof data === 'string' && data.trim() ? data : null) ||
+      rawStringMessage ||
       (typeof data?.error === 'string' ? data.error : null) ||
       (typeof data?.detail === 'string' ? data.detail : null) ||
       (typeof data?.message === 'string' ? data.message : null) ||
@@ -273,6 +302,7 @@ function handleApiError(error: unknown): never {
       (typeof data?.email === 'string' ? data.email : null) ||
       (Array.isArray(data?.non_field_errors) && data.non_field_errors[0]) ||
       (typeof data?.non_field_errors === 'string' ? data.non_field_errors : null) ||
+      htmlFallbackMessage ||
       axiosErr.message ||
       'An unexpected API error occurred';
     throw new ApiClientError(message, status, data, axiosErr.response);
@@ -669,6 +699,25 @@ export interface Developer {
   [key: string]: unknown;
 }
 
+export interface DeveloperEffortTask {
+  id: number | string;
+  title: string;
+  project_name: string | null;
+  sprint_name?: string | null;
+  planned_hours: number | null;
+  actual_hours: number | null;
+  variance_percent: number | null;
+}
+
+export interface DeveloperEffortResponse {
+  planned_hours: number | null;
+  actual_hours: number | null;
+  variance_percent: number | null;
+  tasks_missing_hours: number | null;
+  tasks: DeveloperEffortTask[];
+  error?: string;
+}
+
 export const developers = {
   list: (projectId?: string | number | null) => get<Developer[]>(`/developers/${buildQuery({ project_id: projectId })}`),
   getMetrics: (id: string, projectId?: string | null, sprintIds?: number[] | 'all') =>
@@ -677,6 +726,26 @@ export const developers = {
     get<any>(`/developers/${id}/comparison/${buildQuery({ project_id: projectId, sprint_ids: sprintIds === 'all' ? 'all' : sprintIds?.join(',') })}`),
   getTrends: (id: string, projectId?: string | null, sprintIds?: number[] | 'all') =>
     get<any>(`/developers/${id}/trends/${buildQuery({ project_id: projectId, sprint_ids: sprintIds === 'all' ? 'all' : sprintIds?.join(',') })}`),
+  /** Fetches developer effort totals and per-task breakdown for the selected project/sprint scope. */
+  getEffort: (
+    id: string,
+    projectId?: string | number | null,
+    sprintIds?: number[] | 'all' | number | string,
+  ) => {
+    const queryParams: Record<string, string | number | null | undefined> = {
+      project_id: projectId,
+    };
+    if (Array.isArray(sprintIds)) {
+      if (sprintIds.length > 0) {
+        queryParams.sprint_ids = sprintIds.join(',');
+      }
+    } else if (sprintIds === 'all') {
+      queryParams.sprint_ids = 'all';
+    } else if (sprintIds !== undefined && sprintIds !== null && sprintIds !== '') {
+      queryParams.sprint_id = sprintIds;
+    }
+    return get<DeveloperEffortResponse>(`/developers/${id}/effort/${buildQuery(queryParams)}`);
+  },
 };
 
 export const compliance = {

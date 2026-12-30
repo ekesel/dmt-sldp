@@ -18,9 +18,16 @@ import {
   Sparkles,
   HelpCircle,
   Download,
+  Timer,
+  X,
 } from "lucide-react";
 import * as XLSX from "xlsx";
-import { developers, Developer } from "@dmt/api";
+import {
+  developers,
+  Developer,
+  DeveloperEffortResponse,
+  DeveloperEffortTask,
+} from "@dmt/api";
 import { useRouter } from "next/navigation";
 import { TrendingChart } from "../../../../components/charts/TrendingChart";
 import { SprintSelector } from "../../../../components/SprintSelector";
@@ -56,11 +63,25 @@ export default function DeveloperDetailsPage({
   const [metrics, setMetrics] = useState<any[]>([]);
   const [comparison, setComparison] = useState<any>(null);
   const [trends, setTrends] = useState<{ projects: { id: number; name: string }[]; points: any[] }>({ projects: [], points: [] });
+  const [effort, setEffort] = useState<DeveloperEffortResponse | null>(null);
+  const [effortError, setEffortError] = useState<string | null>(null);
+  const [effortSprintName, setEffortSprintName] = useState<string | null>(null);
+  const [effortContextLabel, setEffortContextLabel] = useState<string | null>(null);
+  const [effortLoading, setEffortLoading] = useState(false);
+  const [isEffortModalOpen, setIsEffortModalOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("all");
   const [selectedSprintIds, setSelectedSprintIds] = useState<number[]>([]);
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [expandedProjectKeys, setExpandedProjectKeys] = useState<Record<string, boolean>>({});
   const dropdownRef = useRef<HTMLDivElement>(null);
+
+  const toggleProjectExpanded = (projectKey: string) => {
+    setExpandedProjectKeys((prev) => ({
+      ...prev,
+      [projectKey]: !prev[projectKey],
+    }));
+  };
 
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [activeHelpId, setActiveHelpId] = useState<string | null>(null);
@@ -141,13 +162,19 @@ export default function DeveloperDetailsPage({
 
   useEffect(() => {
     let isCurrent = true;
+    setIsEffortModalOpen(false);
+    setExpandedProjectKeys({});
 
     const fetchData = async () => {
       setLoading(true);
+      setEffortError(null);
+      setEffortLoading(true);
+
       try {
         const normalizedProjectId = selectedProjectId === "all" ? null : selectedProjectId;
         const sprintSelection = normalizedProjectId === null ? undefined : (selectedSprintIds.length ? selectedSprintIds : 'all');
-        const [devListResult, metricsResult, comparisonResult, trendsResult] = await Promise.allSettled([
+
+        const [devListResult, metricsResult, comparisonResult, trendsResult, effortResult] = await Promise.allSettled([
           developers.list(),
           developers.getMetrics(
             developerEmail,
@@ -160,6 +187,7 @@ export default function DeveloperDetailsPage({
             sprintSelection,
           ),
           developers.getTrends(developerEmail, normalizedProjectId, sprintSelection),
+          developers.getEffort(developerEmail, normalizedProjectId, sprintSelection),
         ]);
 
         if (!isCurrent) return;
@@ -181,8 +209,13 @@ export default function DeveloperDetailsPage({
           console.error("Failed to fetch developer metrics", metricsResult.reason);
         }
 
+        let resolvedComparisonName: string | null = null;
         if (comparisonResult.status === "fulfilled") {
-          setComparison(comparisonResult.value && Object.keys(comparisonResult.value).length ? comparisonResult.value : null);
+          const compVal = comparisonResult.value && Object.keys(comparisonResult.value).length ? comparisonResult.value : null;
+          setComparison(compVal);
+          if (typeof compVal?.sprint_name === "string") {
+            resolvedComparisonName = compVal.sprint_name;
+          }
         } else {
           console.error("Failed to fetch developer comparison", comparisonResult.reason);
         }
@@ -193,13 +226,60 @@ export default function DeveloperDetailsPage({
           console.error("Failed to fetch developer trends", trendsResult.reason);
           setTrends({ projects: [], points: [] });
         }
+
+        let resolvedSprintName: string | null = null;
+        let resolvedContextLabel: string | null = null;
+        if (normalizedProjectId !== null && selectedSprintIds.length === 1) {
+          resolvedSprintName = resolvedComparisonName;
+          if (!resolvedSprintName && metricsResult.status === "fulfilled") {
+            const selectedMetric = (metricsResult.value || []).find(
+              (m: { is_selected?: boolean; sprint_name?: string }) => m.is_selected,
+            );
+            if (selectedMetric?.sprint_name) {
+              resolvedSprintName = selectedMetric.sprint_name;
+            }
+          }
+          if (resolvedSprintName) {
+            resolvedContextLabel = `In ${resolvedSprintName}`;
+          }
+        } else if (normalizedProjectId !== null && selectedSprintIds.length > 1) {
+          if (resolvedComparisonName) {
+            resolvedSprintName = resolvedComparisonName;
+          } else {
+            resolvedSprintName = `${selectedSprintIds.length} Sprints Selected`;
+          }
+          resolvedContextLabel = `Across ${selectedSprintIds.length} sprints`;
+        } else if (normalizedProjectId !== null) {
+          resolvedSprintName = "All Sprints";
+          resolvedContextLabel = "Last 5 sprints";
+        } else {
+          resolvedSprintName = "All Projects";
+          resolvedContextLabel = "Last 5 sprints";
+        }
+        setEffortSprintName(resolvedSprintName);
+        setEffortContextLabel(resolvedContextLabel);
+
+        if (effortResult.status === "fulfilled") {
+          const effortPayload = effortResult.value as DeveloperEffortResponse | null;
+          if (effortPayload && typeof effortPayload.error === "string" && effortPayload.error.trim()) {
+            setEffortError(formatSafeEffortError(effortPayload.error));
+            setEffort(null);
+          } else {
+            setEffort(effortPayload || null);
+            setEffortError(null);
+          }
+        } else {
+          setEffortError(formatSafeEffortError(effortResult.reason));
+          setEffort(null);
+        }
+
+        setLoading(false);
+        setEffortLoading(false);
       } catch (error) {
         if (isCurrent) {
           console.error("Failed to fetch developer details", error);
-        }
-      } finally {
-        if (isCurrent) {
           setLoading(false);
+          setEffortLoading(false);
         }
       }
     };
@@ -230,6 +310,38 @@ export default function DeveloperDetailsPage({
   const latestMetrics = metrics.find((m: any) => m.is_summary) || {};
   const sprintMetrics = metrics.filter((metric: any) => !metric.is_summary);
   const trendPoints = trends.points || [];
+  const isAllProjectsSelected = selectedProjectId === "all";
+  let activeProjectSprintGroups: ActiveProjectSprintGroup[] = [];
+  if (isAllProjectsSelected) {
+    activeProjectSprintGroups = buildActiveProjectSprintGroups(
+      sprintMetrics as SprintMetricRecord[],
+      developer?.projects,
+    );
+  }
+  let activeProjectsOverallAverages: ProjectSprintAverages | null = null;
+  if (isAllProjectsSelected && activeProjectSprintGroups.length > 0) {
+    activeProjectsOverallAverages = averageSprintMetricFields(
+      activeProjectSprintGroups.map((group) => group.averages),
+    );
+  }
+  let activeProjectsCountLabel = "Avg (Projects)";
+  if (activeProjectSprintGroups.length === 1) {
+    activeProjectsCountLabel = "Avg (1 Project)";
+  } else if (activeProjectSprintGroups.length > 1) {
+    activeProjectsCountLabel = `Avg (${activeProjectSprintGroups.length} Projects)`;
+  }
+
+  let workloadHeaderRight: React.ReactNode;
+  if (
+    latestMetrics.workload?.ideal_min != null &&
+    latestMetrics.workload?.ideal_max != null
+  ) {
+    workloadHeaderRight = (
+      <span className="shrink-0 rounded-full border border-border bg-muted px-2 py-0.5 text-xs font-medium text-foreground">
+        Ideal: {latestMetrics.workload.ideal_min}–{latestMetrics.workload.ideal_max}
+      </span>
+    );
+  }
 
   return (
     <div className="relative min-h-full bg-background p-2.5 sm:p-6 lg:p-8 pb-16 sm:pb-20 selection:bg-primary/30 overflow-x-hidden w-full" aria-busy={loading}>
@@ -277,62 +389,67 @@ export default function DeveloperDetailsPage({
               </div>
             </div>
 
-            <div className="flex w-full min-w-0 flex-col gap-2 xl:w-xl xl:shrink-0">
+            <div className="flex w-full min-w-0 flex-col gap-2 xl:w-auto xl:shrink-0">
               <label className="ml-1 text-xs font-black uppercase tracking-widest text-muted-foreground">
                 Current Context
               </label>
-              <div
-                className={
-                  selectedProjectId === "all"
-                    ? "grid w-full grid-cols-1 gap-3"
-                    : "grid w-full grid-cols-1 items-stretch gap-3 sm:grid-cols-2"
-                }
-              >
-                <div className="relative min-w-0" ref={dropdownRef}>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3.5 w-full xl:w-auto">
+                <div className="relative w-full sm:w-auto min-w-0" ref={dropdownRef}>
                   <button
+                    type="button"
                     onClick={() => setDropdownOpen((o) => !o)}
-                    className="flex h-full min-h-14 w-full cursor-pointer items-center gap-2 rounded-2xl border border-border bg-card p-2 pr-3 text-left shadow-none transition-all duration-300 hover:border-primary/40"
+                    className="flex items-center justify-between gap-2 rounded-xl sm:rounded-lg bg-card text-foreground hover:bg-accent transition-all font-medium border border-border w-full sm:w-64 lg:w-72 px-3 sm:px-4 py-2 h-11 sm:h-12 overflow-hidden cursor-pointer"
                   >
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary sm:h-10 sm:w-10">
-                      <Briefcase size={16} className="sm:h-5 sm:w-5" />
-                    </div>
-                    <div className="flex min-w-0 flex-1 flex-col text-left">
-                      <span className="mb-1 text-xs font-black uppercase leading-none tracking-widest text-muted-foreground">
-                        Project
-                      </span>
-                      <span className="flex flex-wrap items-center gap-1.5 break-words text-xs font-bold leading-snug text-foreground sm:text-sm">
-                        {selectedProjectId === "all"
-                          ? "All Projects Combined"
-                          : (() => {
-                              const proj = developer?.projects?.find(
-                                (p) => String(p.id) === selectedProjectId,
-                              );
-                              return proj ? (
-                                <>
-                                  <span className={`break-words ${proj.active === false ? "text-gray-400 dark:text-gray-500" : ""}`}>
-                                    {proj.name}
-                                  </span>
-                                  {proj.active && (
-                                    <span className="shrink-0 rounded-md bg-[var(--color-green)]/10 px-1.5 py-0.5 text-xs font-bold uppercase tracking-wider text-[var(--color-green)]">
-                                      Active
-                                    </span>
-                                  )}
-                                </>
-                              ) : (
-                                "Project"
-                              );
-                            })()}
-                      </span>
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <Briefcase size={14} className="text-primary shrink-0" />
+                      {selectedProjectId === "all" ? (
+                        <span
+                          className="text-xs sm:text-sm font-medium truncate text-left"
+                          title="All Projects Combined"
+                        >
+                          All Projects Combined
+                        </span>
+                      ) : (
+                        (() => {
+                          const proj = developer?.projects?.find(
+                            (p) => String(p.id) === selectedProjectId,
+                          );
+                          if (!proj) {
+                            return (
+                              <span className="text-xs sm:text-sm font-medium truncate text-left">
+                                Project
+                              </span>
+                            );
+                          }
+                          return (
+                            <span
+                              className="flex items-center gap-1.5 min-w-0 flex-1 text-xs sm:text-sm font-medium text-left"
+                              title={proj.name}
+                            >
+                              <span
+                                className={`truncate ${proj.active === false ? "text-gray-400 dark:text-gray-500" : ""}`}
+                              >
+                                {proj.name}
+                              </span>
+                              {proj.active && (
+                                <span className="shrink-0 rounded-md bg-[var(--color-green)]/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--color-green)] leading-none">
+                                  Active
+                                </span>
+                              )}
+                            </span>
+                          );
+                        })()
+                      )}
                     </div>
                     <ChevronDown
-                      size={16}
-                      className={`shrink-0 text-muted-foreground transition-transform duration-300 ${dropdownOpen ? "rotate-180" : ""}`}
+                      size={14}
+                      className={`shrink-0 transition-transform duration-200 ${dropdownOpen ? "rotate-180" : ""}`}
                     />
                   </button>
 
                   {dropdownOpen && (
-                    <div className="absolute left-0 z-50 mt-2 w-full overflow-hidden rounded-xl border border-border bg-popover/95 shadow-xl backdrop-blur-xl animate-in fade-in slide-in-from-top-2 duration-200 sm:rounded-2xl">
-                      <div className="p-1.5 space-y-0.5 max-h-64 overflow-y-auto">
+                    <div className="absolute left-0 z-50 mt-2 w-full sm:w-64 lg:w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-lg border border-border bg-popover/95 shadow-xl backdrop-blur-xl animate-in fade-in slide-in-from-top-2 duration-200">
+                      <div className="p-1.5 space-y-0.5 max-h-64 overflow-y-auto chart-scrollbar">
                         {[
                           { id: "all", name: "All Projects Combined" },
                           ...[...(developer?.projects ?? [])].sort((a, b) =>
@@ -349,7 +466,7 @@ export default function DeveloperDetailsPage({
                                 setSelectedSprintIds([]);
                                 setDropdownOpen(false);
                               }}
-                              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all duration-200 group ${
+                              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-all duration-200 group ${
                                 isSelected
                                   ? isInactive
                                     ? "bg-primary/15 text-gray-400 dark:text-gray-500"
@@ -393,7 +510,7 @@ export default function DeveloperDetailsPage({
                   )}
                 </div>
                 {selectedProjectId !== "all" && (
-                  <div className="h-full min-w-0">
+                  <div className="w-full sm:w-auto min-w-0">
                     <SprintSelector
                       projectId={parseInt(selectedProjectId)}
                       multiSelect
@@ -401,9 +518,8 @@ export default function DeveloperDetailsPage({
                       autoSelectLatest={false}
                       selectedSprintIds={selectedSprintIds}
                       onMultiSelect={(ids: number[], _sprints: Sprint[]) => setSelectedSprintIds(ids)}
-                      className="h-full min-h-14 w-full rounded-2xl sm:w-full sm:rounded-2xl"
-                      wrapperClassName="h-full w-full sm:w-full"
-                      popoverAlign="left"
+                      className="w-full sm:w-64 lg:w-72 h-11 sm:h-12"
+                      popoverAlign="right"
                     />
                   </div>
                 )}
@@ -413,13 +529,13 @@ export default function DeveloperDetailsPage({
         </header>
 
         {/* KPI Cards */}
-        <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 lg:gap-6 xl:grid-cols-5">
+        <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 lg:auto-rows-fr lg:gap-5">
           <DeveloperKpiCard
             label="Velocity"
             value={latestMetrics.story_points_completed || 0}
             description={
               selectedProjectId === "all"
-                ? "Avg points per sprint, last 5 completed sprints"
+                ? "Average across last 5 completed sprints"
                 : `Points in ${comparison?.sprint_name || "latest sprint"}`
             }
             icon={<TrendingUp size={16} className="sm:w-5 sm:h-5" />}
@@ -488,6 +604,7 @@ export default function DeveloperDetailsPage({
             watermarkClassName="text-emerald-500/5 group-hover:text-emerald-500/5"
             helpId="workload"
             onHelpClick={handleHelpClick}
+            headerRight={workloadHeaderRight}
             valueBadge={
               latestMetrics.workload?.status ? (
                 <span
@@ -500,17 +617,14 @@ export default function DeveloperDetailsPage({
               ) : undefined
             }
             warningTooltip={latestMetrics.workload?.allocation_warning || undefined}
-            extraDescription={
-              <>
-                {/* != null: the API sends null ideal range when the developer was not allocated that sprint */}
-                {latestMetrics.workload?.ideal_min != null &&
-                  latestMetrics.workload?.ideal_max != null && (
-                    <p className="mt-1 break-words text-xs font-medium leading-snug text-foreground">
-                      Ideal: {latestMetrics.workload.ideal_min}–{latestMetrics.workload.ideal_max}
-                    </p>
-                  )}
-              </>
-            }
+          />
+
+          <EffortKpiCard
+            effort={effort}
+            loading={effortLoading}
+            error={effortError}
+            contextLabel={effortContextLabel}
+            onOpenTasks={() => setIsEffortModalOpen(true)}
           />
         </div>
 
@@ -527,7 +641,7 @@ export default function DeveloperDetailsPage({
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-6 pb-2 sm:pb-4 min-w-0 w-full">
+            <div className="grid grid-cols-1 gap-3.5 sm:gap-6 pb-2 sm:pb-4 min-w-0 w-full">
               <Card className="p-3 sm:p-5 lg:p-6 bg-card border-border relative group rounded-xl sm:rounded-2xl min-w-0 overflow-hidden">
                 <div className="flex justify-between items-start mb-2.5 sm:mb-5">
                   <div>
@@ -543,6 +657,7 @@ export default function DeveloperDetailsPage({
                   points={trendPoints}
                   valueKey="story_points"
                   type="line"
+                  valueSuffix=" SP"
                   label="Story Points"
                 />
               </Card>
@@ -567,93 +682,9 @@ export default function DeveloperDetailsPage({
                 />
               </Card>
             </div>
-
-            <div className="flex items-center justify-between pt-1 sm:pt-4 flex-wrap gap-2">
-              <h2 className="text-base sm:text-2xl font-black flex items-center gap-2 sm:gap-4">
-                <Clock className="text-primary shrink-0 w-5 h-5 sm:w-6 sm:h-6" />
-                <span>Sprint History</span>
-              </h2>
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                <button
-                  onClick={exportCSV}
-                  className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl border border-border bg-card hover:bg-accent text-[10px] sm:text-xs font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground transition-all cursor-pointer"
-                >
-                  <Download size={12} />
-                  CSV
-                </button>
-                <button
-                  onClick={exportExcel}
-                  className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-[10px] sm:text-xs font-bold uppercase tracking-wider text-emerald-500 hover:text-emerald-400 transition-all cursor-pointer"
-                >
-                  <Download size={12} />
-                  Excel
-                </button>
-              </div>
-            </div>
-            <Card className="bg-card border-border overflow-hidden rounded-xl sm:rounded-3xl w-full max-w-full">
-              <div className="overflow-x-auto chart-scrollbar w-full">
-                <table className="w-full text-left whitespace-nowrap text-xs sm:text-sm">
-                  <thead className="bg-muted text-[10px] sm:text-xs uppercase font-black tracking-widest text-muted-foreground">
-                    <tr>
-                      <th className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">Project</th>
-                      <th className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">Sprint</th>
-                      <th className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">Points</th>
-                      <th className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">AI Usage (Obj)</th>
-                      <th className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">Custom AI Usage</th>
-                      <th className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">PRs Merged</th>
-                      <th className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">Reviews</th>
-                      <th className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 text-right">DMT Compliance</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border font-medium">
-                    {sprintMetrics.length === 0 ? (
-                      <tr>
-                        <td colSpan={8} className="px-4 py-8 text-center text-muted-foreground text-xs sm:text-sm italic">
-                          No sprint data found for the selected context.
-                        </td>
-                      </tr>
-                    ) : (
-                      sprintMetrics.map((m, idx) => (
-                        <tr
-                          key={idx}
-                          className="hover:bg-muted/40 transition-colors group"
-                        >
-                          <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 font-semibold text-muted-foreground">
-                            {m.project_name || "-"}
-                          </td>
-                          <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 font-bold group-hover:text-primary transition-colors">
-                            {m.sprint_name}
-                          </td>
-                          <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">{m.story_points_completed}</td>
-                          <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">
-                            <span className="text-blue-400 font-bold">
-                              {m.code_ai_usage_percent?.toFixed(1) || 0}%
-                            </span>
-                          </td>
-                          <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">
-                            <span className="text-blue-400 font-bold">
-                              {m.ai_usage_percent?.toFixed(0) || 0}%
-                            </span>
-                          </td>
-                          <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">{m.prs_merged}</td>
-                          <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 text-muted-foreground">
-                            {m.prs_reviewed || 0}
-                          </td>
-                          <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 text-right font-black text-primary">
-                            <div className="flex items-center justify-end gap-2">
-                              {m.dmt_compliance_rate == null ? "-" : `${m.dmt_compliance_rate.toFixed(0)}%`}
-                            </div>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
           </div>
 
-          <div className="space-y-5 sm:space-y-8 min-w-0 w-full max-w-full">
+          <div className="space-y-4 sm:space-y-6 min-w-0 w-full max-w-full">
             <h2 className="text-base sm:text-2xl font-black flex items-center gap-2 sm:gap-4 flex-wrap">
               <div className="flex items-center gap-2 sm:gap-3">
                 <ChartIcon className="text-primary shrink-0 w-5 h-5 sm:w-6 sm:h-6" />
@@ -746,100 +777,317 @@ export default function DeveloperDetailsPage({
               </>}
             </Card>
 
-            <Card className="p-3.5 sm:p-6 lg:p-8 bg-blue-600/10 border-blue-500/20 rounded-xl sm:rounded-3xl">
-              <h3 className="text-sm sm:text-lg font-black flex items-center gap-2 mb-3 sm:mb-4">
-                <Activity className="text-blue-400" size={16} />
+            <Card className="p-4 pb-6 sm:p-5 sm:pb-8 lg:p-6 lg:pb-9 bg-blue-600/10 border-blue-500/20 rounded-xl sm:rounded-2xl min-w-0">
+              <h3 className="text-sm sm:text-base font-black flex items-center gap-2 mb-3 sm:mb-4">
+                <Activity className="text-blue-400 shrink-0" size={16} />
                 Sprint Snapshot
               </h3>
-              <div className="space-y-2 sm:space-y-3">
-                {[
+              <ScrollableTwoColumnMetrics
+                ariaLabel="Sprint Snapshot metrics"
+                leftItems={[
                   { label: "PRs Merged", value: latestMetrics.prs_merged ?? 0 },
-                  {
-                    label: "PRs Reviewed",
-                    value: latestMetrics.prs_reviewed ?? 0,
-                  },
                   { label: "Commits", value: latestMetrics.commits_count ?? 0 },
-                  {
-                    label: "Items Completed",
-                    value: latestMetrics.items_completed ?? 0,
-                  },
-                  {
-                    label: "Defects",
-                    value: latestMetrics.defects_attributed ?? 0,
-                  },
-                ].map(({ label, value }) => (
-                  <div
-                    key={label}
-                    className="flex items-center justify-between text-xs sm:text-sm gap-2"
-                  >
-                    <span className="text-muted-foreground font-medium truncate">
-                      {label}
-                    </span>
-                    <span className="text-foreground font-black shrink-0">{value}</span>
-                  </div>
-                ))}
-              </div>
+                  { label: "Defects", value: latestMetrics.defects_attributed ?? 0 },
+                ]}
+                rightItems={[
+                  { label: "PRs Reviewed", value: latestMetrics.prs_reviewed ?? 0 },
+                  { label: "Items Completed", value: latestMetrics.items_completed ?? 0 },
+                ]}
+              />
             </Card>
 
             {latestMetrics.workload && (
-              <Card className="p-3.5 sm:p-6 lg:p-8 bg-blue-600/10 border-blue-500/20 rounded-xl sm:rounded-3xl">
-                <div className="flex items-center justify-between mb-3 sm:mb-4">
-                  <h3 className="text-sm sm:text-lg font-black flex items-center gap-2">
-                    <Briefcase className="text-blue-400" size={16} />
+              <Card className="p-4 pb-6 sm:p-5 sm:pb-8 lg:p-6 lg:pb-9 bg-blue-600/10 border-blue-500/20 rounded-xl sm:rounded-2xl min-w-0">
+                <div className="flex flex-wrap items-center justify-between mb-3 sm:mb-4 gap-2">
+                  <h3 className="text-sm sm:text-base font-black flex items-center gap-2">
+                    <Briefcase className="text-blue-400 shrink-0" size={16} />
                     Workload
                   </h3>
-                </div>
-                <div className="space-y-2 sm:space-y-3">
-                  {[
-                    { label: "Total", value: latestMetrics.workload.total ?? 0 },
-                    { label: "Completed", value: latestMetrics.workload.completed ?? 0 },
-                    { label: "In Progress", value: latestMetrics.workload.in_progress ?? 0 },
-                    { label: "To Do", value: latestMetrics.workload.todo ?? 0 },
-                  ].map(({ label, value }) => (
-                    <div
-                      key={label}
-                      className="flex items-center justify-between text-xs sm:text-sm gap-2"
-                    >
-                      <span className="text-muted-foreground font-medium truncate">
-                        {label}
-                      </span>
-                      <span className="text-foreground font-black shrink-0">{value}</span>
-                    </div>
-                  ))}
                   {latestMetrics.workload.status && (
-                    <div className="flex items-center justify-between text-xs sm:text-sm pt-2.5 sm:pt-3 mt-2.5 sm:mt-3 border-t border-border/50 gap-2">
-                      <span className="text-muted-foreground font-medium truncate">
-                        Status
-                      </span>
-                      <span className={`text-[10px] sm:text-xs px-2 py-0.5 rounded-full font-semibold border shrink-0 ${getWorkloadStatusBadge(latestMetrics.workload.status)?.className || ""}`}>
-                        {latestMetrics.workload.status}
-                      </span>
-                    </div>
+                    <span className={`text-xs px-2 py-0.5 rounded-full font-semibold border shrink-0 ${getWorkloadStatusBadge(latestMetrics.workload.status)?.className || ""}`}>
+                      {latestMetrics.workload.status}
+                    </span>
                   )}
-                  {/* AI GENERATED CODE START */}
-                  {latestMetrics.workload.ideal_min != null && latestMetrics.workload.ideal_max != null && (
-                  /* AI GENERATED CODE END */
-                    <div className="flex flex-wrap items-center justify-between text-xs sm:text-sm gap-1 pt-1">
-                      <span className="text-muted-foreground font-medium text-[11px] sm:text-xs">
-                        Target Range
-                      </span>
-                      <span className="text-foreground font-semibold text-[10px] sm:text-xs shrink-0">
-                        Ideal: {latestMetrics.workload.ideal_min}–{latestMetrics.workload.ideal_max} items
-                      </span>
-                    </div>
-                  )}
-                  {/* AI GENERATED CODE START */}
-                  {latestMetrics.workload.allocation_warning && (
-                    <div className="flex items-start gap-1 pt-1 text-xs font-medium text-warning">
-                      <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
-                      <span className="break-words">{latestMetrics.workload.allocation_warning}</span>
-                    </div>
-                  )}
-                  {/* AI GENERATED CODE END */}
                 </div>
+                <ScrollableTwoColumnMetrics
+                  ariaLabel="Workload breakdown metrics"
+                  leftItems={[
+                    { label: "Total", value: latestMetrics.workload.total ?? 0 },
+                    { label: "In Progress", value: latestMetrics.workload.in_progress ?? 0 },
+                  ]}
+                  rightItems={[
+                    { label: "Completed", value: latestMetrics.workload.completed ?? 0 },
+                    { label: "To Do", value: latestMetrics.workload.todo ?? 0 },
+                  ]}
+                />
+                {/* AI GENERATED CODE START */}
+                {((latestMetrics.workload.ideal_min != null && latestMetrics.workload.ideal_max != null) || latestMetrics.workload.allocation_warning) && (
+                  <div className="mt-2.5 pt-1.5 space-y-1.5">
+                    {latestMetrics.workload.ideal_min != null && latestMetrics.workload.ideal_max != null && (
+                      <div className="flex flex-wrap items-center justify-between text-xs gap-1">
+                        <span className="text-muted-foreground font-medium">
+                          Target Range
+                        </span>
+                        <span className="text-foreground font-semibold shrink-0">
+                          Ideal: {latestMetrics.workload.ideal_min}–{latestMetrics.workload.ideal_max} items
+                        </span>
+                      </div>
+                    )}
+                    {latestMetrics.workload.allocation_warning && (
+                      <div className="flex items-start gap-1 text-xs font-medium text-warning">
+                        <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
+                        <span className="break-words">{latestMetrics.workload.allocation_warning}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {/* AI GENERATED CODE END */}
               </Card>
             )}
           </div>
+        </div>
+
+        {/* Full-Width Sprint History Section */}
+        <div className="space-y-4 sm:space-y-6 w-full max-w-full">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <h2 className="text-base sm:text-2xl font-black flex items-center gap-2 sm:gap-4">
+              <Clock className="text-primary shrink-0 w-5 h-5 sm:w-6 sm:h-6" />
+              <span>Sprint History</span>
+            </h2>
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <button
+                onClick={exportCSV}
+                className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl border border-border bg-card hover:bg-accent text-[10px] sm:text-xs font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground transition-all cursor-pointer"
+              >
+                <Download size={12} />
+                CSV
+              </button>
+              <button
+                onClick={exportExcel}
+                className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-[10px] sm:text-xs font-bold uppercase tracking-wider text-emerald-500 hover:text-emerald-400 transition-all cursor-pointer"
+              >
+                <Download size={12} />
+                Excel
+              </button>
+            </div>
+          </div>
+          <Card className="bg-card border-border overflow-hidden rounded-xl sm:rounded-3xl w-full max-w-full">
+            <div className="overflow-x-auto chart-scrollbar w-full">
+              <table className="w-full text-left whitespace-nowrap text-xs sm:text-sm">
+                <thead className="bg-muted text-[10px] sm:text-xs uppercase font-black tracking-widest text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">Project</th>
+                    <th className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">Sprint</th>
+                    <th className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">Points</th>
+                    <th className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">AI Usage (Obj)</th>
+                    <th className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">Custom AI Usage</th>
+                    <th className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">PRs Merged</th>
+                    <th className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">Reviews</th>
+                    <th className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 text-right">DMT Compliance</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border font-medium">
+                  {isAllProjectsSelected ? (
+                    activeProjectSprintGroups.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="px-4 py-8 text-center text-muted-foreground text-xs sm:text-sm italic">
+                          No sprint data found for the selected context.
+                        </td>
+                      </tr>
+                    ) : (
+                      <>
+                        {activeProjectsOverallAverages && (
+                          <tr
+                            data-testid="active-projects-average-row"
+                            className="bg-primary/5 hover:bg-primary/10 transition-colors border-b-2 border-primary/20"
+                          >
+                            <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 font-black text-primary">
+                              All Active Projects
+                            </td>
+                            <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">
+                              <span className="inline-flex items-center rounded-md bg-primary/15 px-2 py-0.5 text-xs font-bold text-primary">
+                                {activeProjectsCountLabel}
+                              </span>
+                            </td>
+                            <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 font-black text-foreground">
+                              {formatSprintAverageValue(activeProjectsOverallAverages.storyPoints)}
+                            </td>
+                            <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">
+                              <span className="text-blue-400 font-black">
+                                {formatSprintAverageValue(activeProjectsOverallAverages.codeAiUsagePercent, "%", 1)}
+                              </span>
+                            </td>
+                            <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">
+                              <span className="text-blue-400 font-black">
+                                {formatSprintAverageValue(activeProjectsOverallAverages.aiUsagePercent, "%")}
+                              </span>
+                            </td>
+                            <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 font-black text-foreground">
+                              {formatSprintAverageValue(activeProjectsOverallAverages.prsMerged)}
+                            </td>
+                            <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 font-bold text-foreground/80">
+                              {formatSprintAverageValue(activeProjectsOverallAverages.prsReviewed)}
+                            </td>
+                            <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 text-right font-black text-primary">
+                              <div className="flex items-center justify-end gap-2">
+                                {formatSprintAverageValue(activeProjectsOverallAverages.dmtComplianceRate, "%")}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                        {activeProjectSprintGroups.map((group) => {
+                        const isExpanded = Boolean(expandedProjectKeys[group.key]);
+                        const sprintCountLabel =
+                          group.sprints.length === 1
+                            ? "Avg (Last 1 Sprint)"
+                            : `Avg (Last ${group.sprints.length} Sprints)`;
+                        return (
+                          <React.Fragment key={group.key}>
+                            <tr
+                              onClick={() => toggleProjectExpanded(group.key)}
+                              className="cursor-pointer bg-card hover:bg-muted/40 transition-colors group"
+                            >
+                              <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 font-bold text-foreground">
+                                <button
+                                  type="button"
+                                  aria-expanded={isExpanded}
+                                  aria-label={`${isExpanded ? "Collapse" : "Expand"} sprints for ${group.projectName}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleProjectExpanded(group.key);
+                                  }}
+                                  className="inline-flex items-center gap-2 text-left font-bold text-foreground group-hover:text-primary transition-colors cursor-pointer focus:outline-none"
+                                >
+                                  <ChevronDown
+                                    size={16}
+                                    className={`shrink-0 text-primary transition-transform duration-200 ${
+                                      isExpanded ? "rotate-0" : "-rotate-90"
+                                    }`}
+                                  />
+                                  <span>{group.projectName}</span>
+                                </button>
+                              </td>
+                              <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">
+                                <span className="inline-flex items-center rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
+                                  {sprintCountLabel}
+                                </span>
+                              </td>
+                              <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 font-bold">
+                                {formatSprintAverageValue(group.averages.storyPoints)}
+                              </td>
+                              <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">
+                                <span className="text-blue-400 font-bold">
+                                  {formatSprintAverageValue(group.averages.codeAiUsagePercent, "%", 1)}
+                                </span>
+                              </td>
+                              <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">
+                                <span className="text-blue-400 font-bold">
+                                  {formatSprintAverageValue(group.averages.aiUsagePercent, "%")}
+                                </span>
+                              </td>
+                              <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 font-bold">
+                                {formatSprintAverageValue(group.averages.prsMerged)}
+                              </td>
+                              <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 text-muted-foreground font-semibold">
+                                {formatSprintAverageValue(group.averages.prsReviewed)}
+                              </td>
+                              <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 text-right font-black text-primary">
+                                <div className="flex items-center justify-end gap-2">
+                                  {formatSprintAverageValue(group.averages.dmtComplianceRate, "%")}
+                                </div>
+                              </td>
+                            </tr>
+                            {isExpanded &&
+                              group.sprints.map((m, sprintIdx) => (
+                                <tr
+                                  key={`${group.key}-${m.sprint_name || "sprint"}-${m.sprint_end_date || sprintIdx}`}
+                                  className="bg-muted/20 hover:bg-muted/40 transition-colors"
+                                >
+                                  <td className="pl-8 sm:pl-10 lg:pl-12 pr-3 py-2.5 sm:pr-4 sm:py-3.5 lg:pr-6 lg:py-4 text-muted-foreground/60">
+                                    <span
+                                      className="inline-block w-3 h-3 border-l-2 border-b-2 border-border rounded-bl-sm -translate-y-0.5"
+                                      aria-hidden="true"
+                                    />
+                                  </td>
+                                  <td className="px-3 py-2.5 sm:px-4 sm:py-3.5 lg:px-6 lg:py-4 font-bold text-foreground">
+                                    {m.sprint_name || "-"}
+                                  </td>
+                                  <td className="px-3 py-2.5 sm:px-4 sm:py-3.5 lg:px-6 lg:py-4">
+                                    {m.story_points_completed ?? 0}
+                                  </td>
+                                  <td className="px-3 py-2.5 sm:px-4 sm:py-3.5 lg:px-6 lg:py-4">
+                                    <span className="text-blue-400 font-bold">
+                                      {m.code_ai_usage_percent != null ? m.code_ai_usage_percent.toFixed(1) : 0}%
+                                    </span>
+                                  </td>
+                                  <td className="px-3 py-2.5 sm:px-4 sm:py-3.5 lg:px-6 lg:py-4">
+                                    <span className="text-blue-400 font-bold">
+                                      {m.ai_usage_percent != null ? m.ai_usage_percent.toFixed(0) : 0}%
+                                    </span>
+                                  </td>
+                                  <td className="px-3 py-2.5 sm:px-4 sm:py-3.5 lg:px-6 lg:py-4">
+                                    {m.prs_merged ?? 0}
+                                  </td>
+                                  <td className="px-3 py-2.5 sm:px-4 sm:py-3.5 lg:px-6 lg:py-4 text-muted-foreground">
+                                    {m.prs_reviewed || 0}
+                                  </td>
+                                  <td className="px-3 py-2.5 sm:px-4 sm:py-3.5 lg:px-6 lg:py-4 text-right font-black text-primary">
+                                    <div className="flex items-center justify-end gap-2">
+                                      {m.dmt_compliance_rate == null ? "-" : `${m.dmt_compliance_rate.toFixed(0)}%`}
+                                    </div>
+                                  </td>
+                                </tr>
+                              ))}
+                          </React.Fragment>
+                        );
+                        })}
+                      </>
+                    )
+                  ) : sprintMetrics.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-8 text-center text-muted-foreground text-xs sm:text-sm italic">
+                        No sprint data found for the selected context.
+                      </td>
+                    </tr>
+                  ) : (
+                    sprintMetrics.map((m, idx) => (
+                      <tr
+                        key={idx}
+                        className="hover:bg-muted/40 transition-colors group"
+                      >
+                        <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 font-semibold text-muted-foreground">
+                          {m.project_name || "-"}
+                        </td>
+                        <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 font-bold group-hover:text-primary transition-colors">
+                          {m.sprint_name}
+                        </td>
+                        <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">{m.story_points_completed}</td>
+                        <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">
+                          <span className="text-blue-400 font-bold">
+                            {m.code_ai_usage_percent?.toFixed(1) || 0}%
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">
+                          <span className="text-blue-400 font-bold">
+                            {m.ai_usage_percent?.toFixed(0) || 0}%
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5">{m.prs_merged}</td>
+                        <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 text-muted-foreground">
+                          {m.prs_reviewed || 0}
+                        </td>
+                        <td className="px-3 py-3 sm:px-4 sm:py-4 lg:px-6 lg:py-5 text-right font-black text-primary">
+                          <div className="flex items-center justify-end gap-2">
+                            {m.dmt_compliance_rate == null ? "-" : `${m.dmt_compliance_rate.toFixed(0)}%`}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </Card>
         </div>
       </div>
 
@@ -848,6 +1096,14 @@ export default function DeveloperDetailsPage({
         onClose={() => setIsHelpOpen(false)}
         activeTermId={activeHelpId}
       />
+
+      {isEffortModalOpen && effort && (
+        <EffortTasksModal
+          effort={effort}
+          sprintName={effortSprintName}
+          onClose={() => setIsEffortModalOpen(false)}
+        />
+      )}
     </div>
   );
 }
@@ -877,9 +1133,9 @@ interface DeveloperKpiCardProps {
   watermarkClassName: string;
   helpId: string;
   onHelpClick: (id: string) => void;
+  headerRight?: React.ReactNode;
   valueBadge?: React.ReactNode;
   warningTooltip?: string;
-  extraDescription?: React.ReactNode;
 }
 
 /**
@@ -896,10 +1152,26 @@ function DeveloperKpiCard({
   watermarkClassName,
   helpId,
   onHelpClick,
+  headerRight,
   valueBadge,
   warningTooltip,
-  extraDescription,
 }: DeveloperKpiCardProps) {
+  let rightHeaderContent: React.ReactNode = headerRight;
+  if (!rightHeaderContent && label !== "Workload") {
+    rightHeaderContent = (
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          onHelpClick(helpId);
+        }}
+        className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
+        title="Learn more about this metric"
+      >
+        <HelpCircle size={15} />
+      </button>
+    );
+  }
+
   return (
     <Card className="relative flex h-full min-w-0 flex-col gap-2 sm:gap-3 overflow-hidden rounded-xl border-2 border-primary bg-card bg-none p-3.5 sm:p-4 lg:p-5 backdrop-blur-none transition-all duration-200 hover:ring-2 hover:ring-inset hover:ring-primary group">
       <div className={`pointer-events-none absolute -right-4 -top-4 z-0 transition-colors ${watermarkClassName}`}>
@@ -914,18 +1186,7 @@ function DeveloperKpiCard({
             {label}
           </h3>
         </div>
-        {label !== "Workload" && (
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onHelpClick(helpId);
-            }}
-            className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
-            title="Learn more about this metric"
-          >
-            <HelpCircle size={15} />
-          </button>
-        )}
+        {rightHeaderContent}
       </div>
       <div className="relative z-10 flex flex-1 flex-col gap-2 sm:gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -948,9 +1209,623 @@ function DeveloperKpiCard({
           <p className="break-words text-xs font-medium leading-relaxed text-primary">
             {description}
           </p>
-          {extraDescription}
         </div>
       </div>
     </Card>
+  );
+}
+
+interface EffortKpiCardProps {
+  effort: DeveloperEffortResponse | null;
+  loading: boolean;
+  error: string | null;
+  contextLabel: string | null;
+  onOpenTasks: () => void;
+}
+
+/**
+ * Effort KPI card summarizing sprint planned/actual hours, variance, and missing-hour tasks,
+ * opening the task breakdown modal on click without issuing another API request.
+ */
+function EffortKpiCard({
+  effort,
+  loading,
+  error,
+  contextLabel,
+  onOpenTasks,
+}: EffortKpiCardProps) {
+  const canOpen = Boolean(effort && !loading && !error);
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!canOpen) {
+      return;
+    }
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      onOpenTasks();
+    }
+  };
+
+  let headline = "—";
+  let footerText = "No effort data";
+  if (loading) {
+    headline = "...";
+    footerText = "Loading effort data...";
+  } else if (error) {
+    footerText = "Effort unavailable";
+  } else if (effort) {
+    headline = formatEffortHours(effort.actual_hours);
+    if (contextLabel) {
+      footerText = `${contextLabel} · View tasks`;
+    } else {
+      footerText = "Click to view tasks";
+    }
+  }
+
+  return (
+    <Card
+      role={canOpen ? "button" : undefined}
+      tabIndex={canOpen ? 0 : undefined}
+      aria-label={canOpen ? "Effort details, click to view tasks" : undefined}
+      onClick={canOpen ? onOpenTasks : undefined}
+      onKeyDown={handleKeyDown}
+      className={`relative flex h-full min-w-0 flex-col gap-2 sm:gap-3 overflow-hidden rounded-xl border-2 border-primary bg-card bg-none p-3.5 sm:p-4 lg:p-5 backdrop-blur-none transition-all duration-200 hover:ring-2 hover:ring-inset hover:ring-primary group ${
+        canOpen ? "cursor-pointer" : "cursor-default"
+      }`}
+    >
+      <div className="pointer-events-none absolute -right-4 -top-4 z-0 text-primary/5 transition-colors group-hover:text-primary/5">
+        <Timer size={120} strokeWidth={3} />
+      </div>
+      <div className="relative z-10 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center border shrink-0 bg-primary/10 text-primary border-primary/20">
+            <Timer size={16} className="sm:w-5 sm:h-5" />
+          </div>
+          <h3 className="min-w-0 break-words text-xs sm:text-[0.8125rem] font-bold uppercase leading-tight tracking-wider text-primary group-hover:text-foreground/80 transition-colors">
+            Effort
+          </h3>
+        </div>
+        {!loading && !error && effort && (
+          <span
+            className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-bold ${getVarianceBadgeClass(effort.variance_percent)}`}
+          >
+            {formatEffortVariance(effort.variance_percent)} variance
+          </span>
+        )}
+      </div>
+      <div className="relative z-10 flex flex-1 flex-col gap-2 sm:gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          <p className="break-words text-2xl font-black leading-none tracking-tight sm:text-3xl">
+            {headline}
+          </p>
+
+          {error && !loading && (
+            <p className="break-words text-xs font-medium text-destructive">{error}</p>
+          )}
+
+          {!loading && !error && effort && (
+            <div className="flex flex-col items-end text-right text-xs leading-tight">
+              <div className="flex items-center gap-1.5 whitespace-nowrap">
+                <span className="font-medium text-muted-foreground">
+                  {formatEffortHours(effort.planned_hours)} planned
+                </span>
+                <span className="text-muted-foreground/60" aria-hidden="true">
+                  ·
+                </span>
+                <span className="font-medium text-foreground">
+                  {formatEffortHours(effort.actual_hours)} actual
+                </span>
+              </div>
+              <span className="font-medium text-muted-foreground whitespace-nowrap">
+                {formatMissingHoursLabel(effort.tasks_missing_hours)}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-auto border-t border-border pt-2">
+          <p className="break-words text-xs font-medium leading-relaxed text-primary">
+            {footerText}
+          </p>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+interface EffortTasksModalProps {
+  effort: DeveloperEffortResponse;
+  sprintName: string | null;
+  onClose: () => void;
+}
+
+/**
+ * Modal displaying the per-task effort breakdown already returned by the Effort API.
+ */
+function EffortTasksModal({ effort, sprintName, onClose }: EffortTasksModalProps) {
+  useEffect(() => {
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.body.style.overflow = originalOverflow;
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [onClose]);
+
+  const tasks: DeveloperEffortTask[] = Array.isArray(effort.tasks) ? effort.tasks : [];
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="effort-modal-title"
+      onClick={onClose}
+    >
+      <div
+        className="bg-card w-full max-w-3xl rounded-2xl shadow-2xl border border-border overflow-hidden flex flex-col max-h-[85vh]"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 p-4 sm:p-5 border-b border-border">
+          <div className="space-y-1.5 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 id="effort-modal-title" className="text-base sm:text-lg font-bold text-foreground">
+                Effort Task Breakdown
+              </h2>
+              {sprintName && (
+                <span className="px-2.5 py-0.5 bg-accent text-accent-foreground text-xs font-bold uppercase rounded-full border border-border">
+                  {sprintName}
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <span>{formatEffortHours(effort.planned_hours)} planned</span>
+              <span className="font-semibold text-foreground">
+                {formatEffortHours(effort.actual_hours)} actual
+              </span>
+              <span className={`font-semibold ${getVarianceTextClass(effort.variance_percent)}`}>
+                {formatEffortVariance(effort.variance_percent)} variance
+              </span>
+              <span>{formatMissingHoursLabel(effort.tasks_missing_hours)}</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close effort details"
+            className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors shrink-0 cursor-pointer"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="overflow-auto chart-scrollbar flex-1">
+          <table className="w-full text-left text-xs sm:text-sm">
+            <thead className="bg-muted text-xs uppercase font-bold tracking-wider text-muted-foreground sticky top-0">
+              <tr>
+                <th className="px-4 py-3">Task</th>
+                <th className="px-4 py-3">Project</th>
+                <th className="px-4 py-3 text-right">Planned</th>
+                <th className="px-4 py-3 text-right">Actual</th>
+                <th className="px-4 py-3 text-right">Variance</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {tasks.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-8 text-center text-muted-foreground italic">
+                    No tasks found for this selection.
+                  </td>
+                </tr>
+              ) : (
+                tasks.map((task) => (
+                  <tr key={task.id} className="hover:bg-muted/40 transition-colors">
+                    <td className="px-4 py-3 font-medium text-foreground">
+                      {task.title || "—"}
+                    </td>
+                    <td className="px-4 py-3 text-muted-foreground whitespace-nowrap">
+                      <div>{task.project_name || "—"}</div>
+                      {task.sprint_name && (
+                        <div className="text-xs text-muted-foreground/80">{task.sprint_name}</div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      {formatEffortHours(task.planned_hours)}
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap font-semibold text-foreground">
+                      {formatEffortHours(task.actual_hours)}
+                    </td>
+                    <td
+                      className={`px-4 py-3 text-right whitespace-nowrap font-bold ${getVarianceTextClass(task.variance_percent)}`}
+                    >
+                      {formatEffortVariance(task.variance_percent)}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="px-4 py-3 border-t border-border bg-muted/30 text-xs text-muted-foreground">
+          Tasks with missing hours appear in the list above and are excluded from the effort totals.
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Formats numeric hour totals, returning an em dash ("—") when null or invalid. */
+function formatEffortHours(value: number | null | undefined): string {
+  if (value === null || value === undefined || typeof value !== "number" || !Number.isFinite(value)) {
+    return "—";
+  }
+  let formatted: string;
+  if (Number.isInteger(value)) {
+    formatted = String(value);
+  } else {
+    formatted = String(Number(value.toFixed(1)));
+  }
+  return `${formatted} h`;
+}
+
+/** Formats signed variance percentages (e.g. "+12.5%", "-10%"), or "—" when null. */
+function formatEffortVariance(value: number | null | undefined): string {
+  if (value === null || value === undefined || typeof value !== "number" || !Number.isFinite(value)) {
+    return "—";
+  }
+  let rounded: number;
+  if (Number.isInteger(value)) {
+    rounded = value;
+  } else {
+    rounded = Number(value.toFixed(1));
+  }
+  if (rounded > 0) {
+    return `+${rounded}%`;
+  }
+  return `${rounded}%`;
+}
+
+/** Formats the missing-hours task count with singular/plural grammar, or "—" when null. */
+function formatMissingHoursLabel(count: number | null | undefined): string {
+  if (count === null || count === undefined || typeof count !== "number" || !Number.isFinite(count)) {
+    return "— tasks missing hours";
+  }
+  if (count === 1) {
+    return "1 task missing hours";
+  }
+  return `${count} tasks missing hours`;
+}
+
+/** Maps effort variance values to semantic theme badge classes. */
+function getVarianceBadgeClass(variance: number | null | undefined): string {
+  if (variance === null || variance === undefined || typeof variance !== "number" || !Number.isFinite(variance)) {
+    return "bg-muted text-muted-foreground border-border";
+  }
+  if (variance > 0) {
+    return "bg-warning/10 text-warning border-warning/20";
+  }
+  if (variance < 0) {
+    return "bg-emerald-500/10 text-emerald-500 border-emerald-500/20";
+  }
+  return "bg-muted text-foreground border-border";
+}
+
+/** Maps effort variance values to semantic theme colors. */
+function getVarianceTextClass(variance: number | null | undefined): string {
+  if (variance === null || variance === undefined || typeof variance !== "number" || !Number.isFinite(variance)) {
+    return "text-muted-foreground";
+  }
+  if (variance > 0) {
+    return "text-warning";
+  }
+  if (variance < 0) {
+    return "text-emerald-500";
+  }
+  return "text-foreground";
+}
+
+/** Normalizes effort API errors so raw HTML error documents never surface in the UI. */
+function formatSafeEffortError(error: unknown): string {
+  let rawMessage = "";
+  if (typeof error === "string") {
+    rawMessage = error.trim();
+  } else if (error instanceof Error) {
+    rawMessage = error.message.trim();
+  }
+
+  let status: number | undefined;
+  if (typeof error === "object" && error !== null && "status" in error) {
+    const maybeStatus = (error as { status?: unknown }).status;
+    if (typeof maybeStatus === "number") {
+      status = maybeStatus;
+    }
+  }
+
+  const looksLikeHtml = /^\s*<(?:!doctype|html|head|body|title|h[1-6]|p|div|pre|section|main)\b/i.test(rawMessage);
+  if (!rawMessage || looksLikeHtml) {
+    if (status === 404) {
+      return "Requested resource not found";
+    }
+    return "Failed to load effort data";
+  }
+
+  return rawMessage;
+}
+
+interface SprintMetricRecord {
+  project_id?: number;
+  project_name?: string;
+  sprint_name?: string;
+  sprint_end_date?: string | null;
+  story_points_completed?: number | null;
+  code_ai_usage_percent?: number | null;
+  ai_usage_percent?: number | null;
+  prs_merged?: number | null;
+  prs_reviewed?: number | null;
+  dmt_compliance_rate?: number | null;
+  is_summary?: boolean;
+}
+
+interface ProjectSprintAverages {
+  storyPoints: number;
+  codeAiUsagePercent: number;
+  aiUsagePercent: number;
+  prsMerged: number;
+  prsReviewed: number;
+  dmtComplianceRate: number | null;
+}
+
+interface ActiveProjectSprintGroup {
+  key: string;
+  projectName: string;
+  sprints: SprintMetricRecord[];
+  averages: ProjectSprintAverages;
+}
+
+/**
+ * Groups sprint history rows by active project for All Projects mode, keeping up to the
+ * last 5 sprints per project and computing per-project averages across those sprints.
+ */
+function buildActiveProjectSprintGroups(
+  sprintRows: SprintMetricRecord[],
+  projects?: Developer["projects"],
+): ActiveProjectSprintGroup[] {
+  const projectList = projects || [];
+  const hasExplicitActiveFlag = projectList.some((p) => p.active === true);
+  const inactiveIds = new Set<string>();
+  const inactiveNames = new Set<string>();
+  const activeNameById = new Map<string, string>();
+
+  for (const proj of projectList) {
+    if (proj.active === true) {
+      activeNameById.set(String(proj.id), proj.name);
+    } else if (proj.active === false) {
+      inactiveIds.add(String(proj.id));
+      inactiveNames.add(proj.name.trim().toLowerCase());
+    }
+  }
+
+  const grouped = new Map<string, { projectName: string; rows: SprintMetricRecord[] }>();
+
+  for (const row of sprintRows) {
+    if (row.is_summary) {
+      continue;
+    }
+    const rawName = typeof row.project_name === "string" ? row.project_name.trim() : "";
+    const hasId = row.project_id !== undefined && row.project_id !== null;
+    if (!hasId && !rawName) {
+      continue;
+    }
+
+    if (hasExplicitActiveFlag) {
+      if (hasId && inactiveIds.has(String(row.project_id))) {
+        continue;
+      }
+      if (rawName && inactiveNames.has(rawName.toLowerCase())) {
+        continue;
+      }
+    }
+
+    const key = hasId ? `id:${row.project_id}` : `name:${rawName.toLowerCase()}`;
+    let resolvedName = rawName;
+    if (!resolvedName && hasId) {
+      resolvedName = activeNameById.get(String(row.project_id)) || "-";
+    }
+
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.rows.push(row);
+    } else {
+      grouped.set(key, {
+        projectName: resolvedName || "-",
+        rows: [row],
+      });
+    }
+  }
+
+  const result: ActiveProjectSprintGroup[] = [];
+  for (const [key, entry] of grouped.entries()) {
+    const sortedRows = [...entry.rows].sort((a, b) => {
+      const dateA = a.sprint_end_date ? Date.parse(a.sprint_end_date) : NaN;
+      const dateB = b.sprint_end_date ? Date.parse(b.sprint_end_date) : NaN;
+      if (Number.isFinite(dateA) && Number.isFinite(dateB)) {
+        return dateB - dateA;
+      }
+      if (Number.isFinite(dateB)) {
+        return 1;
+      }
+      if (Number.isFinite(dateA)) {
+        return -1;
+      }
+      return 0;
+    });
+
+    const lastFiveSprints = sortedRows.slice(0, 5);
+    result.push({
+      key,
+      projectName: entry.projectName,
+      sprints: lastFiveSprints,
+      averages: computeProjectSprintAverages(lastFiveSprints),
+    });
+  }
+
+  result.sort((a, b) => a.projectName.localeCompare(b.projectName, undefined, { sensitivity: "base" }));
+  return result;
+}
+
+interface SprintMetricAverageInput {
+  storyPoints: number | null | undefined;
+  codeAiUsagePercent: number | null | undefined;
+  aiUsagePercent: number | null | undefined;
+  prsMerged: number | null | undefined;
+  prsReviewed: number | null | undefined;
+  dmtComplianceRate: number | null | undefined;
+}
+
+/** Computes the arithmetic mean of numeric entries, treating missing values as 0 unless excluded. */
+function computeMeanMetric(
+  values: Array<number | null | undefined>,
+  ignoreNulls: boolean = false,
+): number | null {
+  let sum = 0;
+  let count = 0;
+  for (const val of values) {
+    if (typeof val === "number" && Number.isFinite(val)) {
+      sum += val;
+      count += 1;
+    } else if (!ignoreNulls) {
+      count += 1;
+    }
+  }
+  if (count === 0) {
+    if (ignoreNulls) {
+      return null;
+    }
+    return 0;
+  }
+  return sum / count;
+}
+
+/** Computes average sprint metrics across a list of sprint or project summary entries. */
+function averageSprintMetricFields(entries: SprintMetricAverageInput[]): ProjectSprintAverages {
+  if (entries.length === 0) {
+    return {
+      storyPoints: 0,
+      codeAiUsagePercent: 0,
+      aiUsagePercent: 0,
+      prsMerged: 0,
+      prsReviewed: 0,
+      dmtComplianceRate: null,
+    };
+  }
+
+  return {
+    storyPoints: computeMeanMetric(entries.map((e) => e.storyPoints)) ?? 0,
+    codeAiUsagePercent: computeMeanMetric(entries.map((e) => e.codeAiUsagePercent)) ?? 0,
+    aiUsagePercent: computeMeanMetric(entries.map((e) => e.aiUsagePercent)) ?? 0,
+    prsMerged: computeMeanMetric(entries.map((e) => e.prsMerged)) ?? 0,
+    prsReviewed: computeMeanMetric(entries.map((e) => e.prsReviewed)) ?? 0,
+    dmtComplianceRate: computeMeanMetric(entries.map((e) => e.dmtComplianceRate), true),
+  };
+}
+
+/** Computes mean sprint metrics across a project's last sprints. */
+function computeProjectSprintAverages(rows: SprintMetricRecord[]): ProjectSprintAverages {
+  return averageSprintMetricFields(
+    rows.map((row) => ({
+      storyPoints: row.story_points_completed,
+      codeAiUsagePercent: row.code_ai_usage_percent,
+      aiUsagePercent: row.ai_usage_percent,
+      prsMerged: row.prs_merged,
+      prsReviewed: row.prs_reviewed,
+      dmtComplianceRate: row.dmt_compliance_rate,
+    })),
+  );
+}
+
+/** Formats averaged Sprint History values concisely without raw trailing zeros. */
+function formatSprintAverageValue(
+  value: number | null,
+  suffix: string = "",
+  fixedDecimals?: number,
+): string {
+  if (value === null || !Number.isFinite(value)) {
+    return "-";
+  }
+  if (fixedDecimals !== undefined) {
+    return `${value.toFixed(fixedDecimals)}${suffix}`;
+  }
+  const rounded = Math.round(value * 10) / 10;
+  if (Number.isInteger(rounded)) {
+    return `${rounded}${suffix}`;
+  }
+  return `${rounded.toFixed(1)}${suffix}`;
+}
+
+interface SnapshotMetricItem {
+  label: string;
+  value: string | number;
+}
+
+interface ScrollableTwoColumnMetricsProps {
+  leftItems: SnapshotMetricItem[];
+  rightItems: SnapshotMetricItem[];
+  ariaLabel: string;
+}
+
+/**
+ * Renders a two-column metric breakdown inside a horizontally scrollable container
+ * so full labels and values stay visible without truncation on small or narrow screens.
+ */
+function ScrollableTwoColumnMetrics({
+  leftItems,
+  rightItems,
+  ariaLabel,
+}: ScrollableTwoColumnMetricsProps) {
+  const columns = [leftItems, rightItems];
+
+  return (
+    <div
+      className="w-full overflow-x-auto overflow-y-hidden chart-scrollbar pb-2"
+      role="region"
+      aria-label={ariaLabel}
+      tabIndex={0}
+    >
+      <div className="grid grid-cols-2 w-full min-w-max">
+        {columns.map((items, columnIndex) => {
+          let columnClassName = "space-y-2.5 sm:space-y-3 pr-3 sm:pr-4";
+          if (columnIndex > 0) {
+            columnClassName = "space-y-2.5 sm:space-y-3 border-l border-blue-500/40 pl-3 sm:pl-4";
+          }
+
+          return (
+            <div key={columnIndex} className={columnClassName}>
+              {items.map(({ label, value }) => (
+                <div
+                  key={label}
+                  className="flex items-center justify-between gap-3 text-xs sm:text-sm whitespace-nowrap"
+                >
+                  <span className="text-muted-foreground font-medium">
+                    {label}
+                  </span>
+                  <span className="text-foreground font-black shrink-0 tabular-nums">
+                    {value}
+                  </span>
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
