@@ -95,6 +95,7 @@ const sampleEffortResponse: DeveloperEffortResponse = {
       id: 101,
       title: "Build login API",
       project_name: "Project A",
+      sprint_name: "Sprint 35",
       planned_hours: 48,
       actual_hours: 54,
       variance_percent: 12.5,
@@ -103,6 +104,7 @@ const sampleEffortResponse: DeveloperEffortResponse = {
       id: 102,
       title: "Update email template",
       project_name: "Project B",
+      sprint_name: "Sprint 34",
       planned_hours: 8,
       actual_hours: null,
       variance_percent: null,
@@ -141,19 +143,21 @@ describe("DeveloperDetailsPage Effort KPI card", () => {
     cleanup();
   });
 
-  it("fetches effort for the sprint and displays planned, actual, variance, and missing hours", async () => {
+  it("fetches effort for All Projects on initial load and displays planned, actual, variance, and missing hours", async () => {
     render(<DeveloperDetailsPage params={makeParamsPromise("dev@example.com")} />);
 
     await waitFor(() => {
       const card = getEffortKpiCard();
+      expect(within(card).getByText("54 h")).toBeInTheDocument();
       expect(within(card).getByText("48 h planned")).toBeInTheDocument();
       expect(within(card).getByText("54 h actual")).toBeInTheDocument();
       expect(within(card).getByText("+12.5% variance")).toBeInTheDocument();
       expect(within(card).getByText("1 task missing hours")).toBeInTheDocument();
+      expect(within(card).getByText("Last 5 sprints · View tasks")).toBeInTheDocument();
     });
 
     expect(developers.getEffort).toHaveBeenCalledTimes(1);
-    expect(developers.getEffort).toHaveBeenCalledWith("dev@example.com", 35);
+    expect(developers.getEffort).toHaveBeenCalledWith("dev@example.com", null, undefined);
   });
 
   it("opens the tasks popup on card click without making a second API call and renders em dashes for nulls", async () => {
@@ -169,8 +173,10 @@ describe("DeveloperDetailsPage Effort KPI card", () => {
     expect(within(dialog).getByText("Effort Task Breakdown")).toBeInTheDocument();
     expect(within(dialog).getByText("Build login API")).toBeInTheDocument();
     expect(within(dialog).getByText("Project A")).toBeInTheDocument();
+    expect(within(dialog).getByText("Sprint 35")).toBeInTheDocument();
     expect(within(dialog).getByText("Update email template")).toBeInTheDocument();
     expect(within(dialog).getByText("Project B")).toBeInTheDocument();
+    expect(within(dialog).getByText("Sprint 34")).toBeInTheDocument();
     expect(within(dialog).getByText("8 h")).toBeInTheDocument();
     expect(within(dialog).getAllByText("—").length).toBeGreaterThanOrEqual(2);
 
@@ -221,7 +227,7 @@ describe("DeveloperDetailsPage Effort KPI card", () => {
     });
   });
 
-  it("queries effort for the explicitly selected sprint and handles rejected errors", async () => {
+  it("queries effort for All Sprints, single selected sprint, multiple selected sprints, and handles rejected errors", async () => {
     vi.mocked(sprints.list).mockResolvedValue([
       { id: 35, name: "Sprint 35", start_date: "2026-12-01", end_date: "2026-12-14", status: "active" },
       { id: 34, name: "Sprint 34", start_date: "2026-11-15", end_date: "2026-11-29", status: "closed" },
@@ -238,6 +244,7 @@ describe("DeveloperDetailsPage Effort KPI card", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /All Sprints/i })).toBeInTheDocument();
+      expect(developers.getEffort).toHaveBeenLastCalledWith("dev@example.com", "1", "all");
     });
 
     vi.mocked(developers.getEffort).mockRejectedValueOnce(new Error("Missing sprint permission"));
@@ -245,9 +252,19 @@ describe("DeveloperDetailsPage Effort KPI card", () => {
     fireEvent.click(screen.getByRole("button", { name: /Sprint 34/i }));
 
     await waitFor(() => {
-      expect(developers.getEffort).toHaveBeenLastCalledWith("dev@example.com", 34);
+      expect(developers.getEffort).toHaveBeenLastCalledWith("dev@example.com", "1", [34]);
       const card = getEffortKpiCard();
       expect(within(card).getByText("Missing sprint permission")).toBeInTheDocument();
+    });
+
+    // Selecting a second sprint passes both sprint IDs and shows the aggregated effort data
+    fireEvent.click(screen.getByRole("button", { name: /Sprint 35/i }));
+
+    await waitFor(() => {
+      expect(developers.getEffort).toHaveBeenLastCalledWith("dev@example.com", "1", [34, 35]);
+      const card = getEffortKpiCard();
+      expect(within(card).getByText("48 h planned")).toBeInTheDocument();
+      expect(within(card).getByText("Across 2 sprints · View tasks")).toBeInTheDocument();
     });
   });
 
@@ -266,7 +283,7 @@ describe("DeveloperDetailsPage Effort KPI card", () => {
       expect(within(card).getByText("Effort unavailable")).toBeInTheDocument();
       expect(within(card).queryByText(/<!doctype|<html/i)).not.toBeInTheDocument();
       const kpiGrid = card.parentElement;
-      expect(kpiGrid).toHaveClass("lg:grid-cols-3");
+      expect(kpiGrid).toHaveClass("lg:grid-cols-3", "lg:auto-rows-fr");
       expect(kpiGrid).not.toHaveClass("xl:grid-cols-6");
     });
   });

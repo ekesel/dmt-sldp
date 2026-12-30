@@ -24,7 +24,6 @@ import {
 import * as XLSX from "xlsx";
 import {
   developers,
-  sprints,
   Developer,
   DeveloperEffortResponse,
   DeveloperEffortTask,
@@ -67,6 +66,7 @@ export default function DeveloperDetailsPage({
   const [effort, setEffort] = useState<DeveloperEffortResponse | null>(null);
   const [effortError, setEffortError] = useState<string | null>(null);
   const [effortSprintName, setEffortSprintName] = useState<string | null>(null);
+  const [effortContextLabel, setEffortContextLabel] = useState<string | null>(null);
   const [effortLoading, setEffortLoading] = useState(false);
   const [isEffortModalOpen, setIsEffortModalOpen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -168,27 +168,13 @@ export default function DeveloperDetailsPage({
     const fetchData = async () => {
       setLoading(true);
       setEffortError(null);
-      const isSingleSelectedSprint = selectedProjectId !== "all" && selectedSprintIds.length === 1;
-      const isMultiSelectedSprints = selectedProjectId !== "all" && selectedSprintIds.length > 1;
-      if (isMultiSelectedSprints) {
-        setEffort(null);
-        setEffortSprintName(null);
-        setEffortLoading(false);
-      } else {
-        setEffortLoading(true);
-      }
+      setEffortLoading(true);
 
       try {
         const normalizedProjectId = selectedProjectId === "all" ? null : selectedProjectId;
         const sprintSelection = normalizedProjectId === null ? undefined : (selectedSprintIds.length ? selectedSprintIds : 'all');
 
-        const effortOrSprintPromise = isSingleSelectedSprint
-          ? developers.getEffort(developerEmail, selectedSprintIds[0])
-          : isMultiSelectedSprints
-            ? Promise.resolve(null)
-            : sprints.list(normalizedProjectId);
-
-        const [devListResult, metricsResult, comparisonResult, trendsResult, effortOrSprintResult] = await Promise.allSettled([
+        const [devListResult, metricsResult, comparisonResult, trendsResult, effortResult] = await Promise.allSettled([
           developers.list(),
           developers.getMetrics(
             developerEmail,
@@ -201,7 +187,7 @@ export default function DeveloperDetailsPage({
             sprintSelection,
           ),
           developers.getTrends(developerEmail, normalizedProjectId, sprintSelection),
-          effortOrSprintPromise,
+          developers.getEffort(developerEmail, normalizedProjectId, sprintSelection),
         ]);
 
         if (!isCurrent) return;
@@ -241,70 +227,54 @@ export default function DeveloperDetailsPage({
           setTrends({ projects: [], points: [] });
         }
 
-        setLoading(false);
-
-        if (isSingleSelectedSprint) {
-          let selectedSprintLabel = resolvedComparisonName;
-          if (!selectedSprintLabel && metricsResult.status === "fulfilled") {
-            const selectedMetric = (metricsResult.value || []).find((m: { is_selected?: boolean; sprint_name?: string }) => m.is_selected);
+        let resolvedSprintName: string | null = null;
+        let resolvedContextLabel: string | null = null;
+        if (normalizedProjectId !== null && selectedSprintIds.length === 1) {
+          resolvedSprintName = resolvedComparisonName;
+          if (!resolvedSprintName && metricsResult.status === "fulfilled") {
+            const selectedMetric = (metricsResult.value || []).find(
+              (m: { is_selected?: boolean; sprint_name?: string }) => m.is_selected,
+            );
             if (selectedMetric?.sprint_name) {
-              selectedSprintLabel = selectedMetric.sprint_name;
+              resolvedSprintName = selectedMetric.sprint_name;
             }
           }
-          setEffortSprintName(selectedSprintLabel);
-          if (effortOrSprintResult.status === "fulfilled") {
-            const effortPayload = effortOrSprintResult.value as DeveloperEffortResponse | null;
-            if (effortPayload && typeof effortPayload.error === "string" && effortPayload.error.trim()) {
-              setEffortError(formatSafeEffortError(effortPayload.error));
-              setEffort(null);
-            } else {
-              setEffort(effortPayload || null);
-              setEffortError(null);
-            }
+          if (resolvedSprintName) {
+            resolvedContextLabel = `In ${resolvedSprintName}`;
+          }
+        } else if (normalizedProjectId !== null && selectedSprintIds.length > 1) {
+          if (resolvedComparisonName) {
+            resolvedSprintName = resolvedComparisonName;
           } else {
-            setEffortError(formatSafeEffortError(effortOrSprintResult.reason));
-            setEffort(null);
+            resolvedSprintName = `${selectedSprintIds.length} Sprints Selected`;
           }
-          setEffortLoading(false);
-        } else if (!isMultiSelectedSprints) {
-          let targetSprint: Sprint | null = null;
-          if (effortOrSprintResult.status === "fulfilled" && Array.isArray(effortOrSprintResult.value)) {
-            const sprintList = effortOrSprintResult.value as Sprint[];
-            if (sprintList.length > 0) {
-              const matched = resolvedComparisonName
-                ? sprintList.find((s) => s.name === resolvedComparisonName)
-                : undefined;
-              targetSprint = matched || sprintList[0];
-            }
-          }
-
-          if (!targetSprint || targetSprint.id == null) {
-            setEffort(null);
-            setEffortSprintName(null);
-            setEffortLoading(false);
-          } else {
-            setEffortSprintName(targetSprint.name || null);
-            try {
-              const effortPayload = await developers.getEffort(developerEmail, targetSprint.id);
-              if (!isCurrent) return;
-              if (effortPayload && typeof effortPayload.error === "string" && effortPayload.error.trim()) {
-                setEffortError(formatSafeEffortError(effortPayload.error));
-                setEffort(null);
-              } else {
-                setEffort(effortPayload || null);
-                setEffortError(null);
-              }
-            } catch (effortErr) {
-              if (!isCurrent) return;
-              setEffortError(formatSafeEffortError(effortErr));
-              setEffort(null);
-            } finally {
-              if (isCurrent) {
-                setEffortLoading(false);
-              }
-            }
-          }
+          resolvedContextLabel = `Across ${selectedSprintIds.length} sprints`;
+        } else if (normalizedProjectId !== null) {
+          resolvedSprintName = "All Sprints";
+          resolvedContextLabel = "Last 5 sprints";
+        } else {
+          resolvedSprintName = "All Projects";
+          resolvedContextLabel = "Last 5 sprints";
         }
+        setEffortSprintName(resolvedSprintName);
+        setEffortContextLabel(resolvedContextLabel);
+
+        if (effortResult.status === "fulfilled") {
+          const effortPayload = effortResult.value as DeveloperEffortResponse | null;
+          if (effortPayload && typeof effortPayload.error === "string" && effortPayload.error.trim()) {
+            setEffortError(formatSafeEffortError(effortPayload.error));
+            setEffort(null);
+          } else {
+            setEffort(effortPayload || null);
+            setEffortError(null);
+          }
+        } else {
+          setEffortError(formatSafeEffortError(effortResult.reason));
+          setEffort(null);
+        }
+
+        setLoading(false);
+        setEffortLoading(false);
       } catch (error) {
         if (isCurrent) {
           console.error("Failed to fetch developer details", error);
@@ -359,6 +329,18 @@ export default function DeveloperDetailsPage({
     activeProjectsCountLabel = "Avg (1 Project)";
   } else if (activeProjectSprintGroups.length > 1) {
     activeProjectsCountLabel = `Avg (${activeProjectSprintGroups.length} Projects)`;
+  }
+
+  let workloadHeaderRight: React.ReactNode;
+  if (
+    latestMetrics.workload?.ideal_min != null &&
+    latestMetrics.workload?.ideal_max != null
+  ) {
+    workloadHeaderRight = (
+      <span className="shrink-0 rounded-full border border-border bg-muted px-2 py-0.5 text-xs font-medium text-foreground">
+        Ideal: {latestMetrics.workload.ideal_min}–{latestMetrics.workload.ideal_max}
+      </span>
+    );
   }
 
   return (
@@ -547,7 +529,7 @@ export default function DeveloperDetailsPage({
         </header>
 
         {/* KPI Cards */}
-        <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 lg:gap-5">
+        <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 lg:auto-rows-fr lg:gap-5">
           <DeveloperKpiCard
             label="Velocity"
             value={latestMetrics.story_points_completed || 0}
@@ -622,6 +604,7 @@ export default function DeveloperDetailsPage({
             watermarkClassName="text-emerald-500/5 group-hover:text-emerald-500/5"
             helpId="workload"
             onHelpClick={handleHelpClick}
+            headerRight={workloadHeaderRight}
             valueBadge={
               latestMetrics.workload?.status ? (
                 <span
@@ -634,25 +617,13 @@ export default function DeveloperDetailsPage({
               ) : undefined
             }
             warningTooltip={latestMetrics.workload?.allocation_warning || undefined}
-            extraDescription={
-              <>
-                {/* != null: the API sends null ideal range when the developer was not allocated that sprint */}
-                {latestMetrics.workload?.ideal_min != null &&
-                  latestMetrics.workload?.ideal_max != null && (
-                    <p className="mt-1 break-words text-xs font-medium leading-snug text-foreground">
-                      Ideal: {latestMetrics.workload.ideal_min}–{latestMetrics.workload.ideal_max}
-                    </p>
-                  )}
-              </>
-            }
           />
 
           <EffortKpiCard
             effort={effort}
             loading={effortLoading}
             error={effortError}
-            isMultiSprintSelected={selectedProjectId !== "all" && selectedSprintIds.length > 1}
-            sprintName={effortSprintName}
+            contextLabel={effortContextLabel}
             onOpenTasks={() => setIsEffortModalOpen(true)}
           />
         </div>
@@ -806,47 +777,30 @@ export default function DeveloperDetailsPage({
               </>}
             </Card>
 
-            <Card className="p-4 pb-8 sm:p-5 sm:pb-10 lg:p-6 lg:pb-11 bg-blue-600/10 border-blue-500/20 rounded-xl sm:rounded-2xl">
+            <Card className="p-4 pb-6 sm:p-5 sm:pb-8 lg:p-6 lg:pb-9 bg-blue-600/10 border-blue-500/20 rounded-xl sm:rounded-2xl min-w-0">
               <h3 className="text-sm sm:text-base font-black flex items-center gap-2 mb-3 sm:mb-4">
-                <Activity className="text-blue-400" size={16} />
+                <Activity className="text-blue-400 shrink-0" size={16} />
                 Sprint Snapshot
               </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-2.5 sm:gap-y-0">
-                <div className="space-y-2.5 sm:space-y-3 sm:pr-4">
-                  {[
-                    { label: "PRs Merged", value: latestMetrics.prs_merged ?? 0 },
-                    { label: "Commits", value: latestMetrics.commits_count ?? 0 },
-                    { label: "Defects", value: latestMetrics.defects_attributed ?? 0 },
-                  ].map(({ label, value }) => (
-                    <div key={label} className="flex items-center justify-between text-xs sm:text-sm gap-2">
-                      <span className="text-muted-foreground font-medium truncate">
-                        {label}
-                      </span>
-                      <span className="text-foreground font-black shrink-0">{value}</span>
-                    </div>
-                  ))}
-                </div>
-                <div className="space-y-2.5 sm:space-y-3 sm:border-l sm:border-blue-500/40 sm:pl-4">
-                  {[
-                    { label: "PRs Reviewed", value: latestMetrics.prs_reviewed ?? 0 },
-                    { label: "Items Completed", value: latestMetrics.items_completed ?? 0 },
-                  ].map(({ label, value }) => (
-                    <div key={label} className="flex items-center justify-between text-xs sm:text-sm gap-2">
-                      <span className="text-muted-foreground font-medium truncate">
-                        {label}
-                      </span>
-                      <span className="text-foreground font-black shrink-0">{value}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <ScrollableTwoColumnMetrics
+                ariaLabel="Sprint Snapshot metrics"
+                leftItems={[
+                  { label: "PRs Merged", value: latestMetrics.prs_merged ?? 0 },
+                  { label: "Commits", value: latestMetrics.commits_count ?? 0 },
+                  { label: "Defects", value: latestMetrics.defects_attributed ?? 0 },
+                ]}
+                rightItems={[
+                  { label: "PRs Reviewed", value: latestMetrics.prs_reviewed ?? 0 },
+                  { label: "Items Completed", value: latestMetrics.items_completed ?? 0 },
+                ]}
+              />
             </Card>
 
             {latestMetrics.workload && (
-              <Card className="p-4 pb-8 sm:p-5 sm:pb-10 lg:p-6 lg:pb-11 bg-blue-600/10 border-blue-500/20 rounded-xl sm:rounded-2xl">
-                <div className="flex items-center justify-between mb-3 sm:mb-4 gap-2">
+              <Card className="p-4 pb-6 sm:p-5 sm:pb-8 lg:p-6 lg:pb-9 bg-blue-600/10 border-blue-500/20 rounded-xl sm:rounded-2xl min-w-0">
+                <div className="flex flex-wrap items-center justify-between mb-3 sm:mb-4 gap-2">
                   <h3 className="text-sm sm:text-base font-black flex items-center gap-2">
-                    <Briefcase className="text-blue-400" size={16} />
+                    <Briefcase className="text-blue-400 shrink-0" size={16} />
                     Workload
                   </h3>
                   {latestMetrics.workload.status && (
@@ -855,37 +809,20 @@ export default function DeveloperDetailsPage({
                     </span>
                   )}
                 </div>
-                <div className="grid grid-cols-2">
-                  <div className="space-y-2.5 sm:space-y-3 pr-3 sm:pr-4">
-                    {[
-                      { label: "Total", value: latestMetrics.workload.total ?? 0 },
-                      { label: "In Progress", value: latestMetrics.workload.in_progress ?? 0 },
-                    ].map(({ label, value }) => (
-                      <div key={label} className="flex items-center justify-between text-xs sm:text-sm gap-2">
-                        <span className="text-muted-foreground font-medium truncate">
-                          {label}
-                        </span>
-                        <span className="text-foreground font-black shrink-0">{value}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="space-y-2.5 sm:space-y-3 border-l border-blue-500/40 pl-3 sm:pl-4">
-                    {[
-                      { label: "Completed", value: latestMetrics.workload.completed ?? 0 },
-                      { label: "To Do", value: latestMetrics.workload.todo ?? 0 },
-                    ].map(({ label, value }) => (
-                      <div key={label} className="flex items-center justify-between text-xs sm:text-sm gap-2">
-                        <span className="text-muted-foreground font-medium truncate">
-                          {label}
-                        </span>
-                        <span className="text-foreground font-black shrink-0">{value}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                <ScrollableTwoColumnMetrics
+                  ariaLabel="Workload breakdown metrics"
+                  leftItems={[
+                    { label: "Total", value: latestMetrics.workload.total ?? 0 },
+                    { label: "In Progress", value: latestMetrics.workload.in_progress ?? 0 },
+                  ]}
+                  rightItems={[
+                    { label: "Completed", value: latestMetrics.workload.completed ?? 0 },
+                    { label: "To Do", value: latestMetrics.workload.todo ?? 0 },
+                  ]}
+                />
                 {/* AI GENERATED CODE START */}
                 {((latestMetrics.workload.ideal_min != null && latestMetrics.workload.ideal_max != null) || latestMetrics.workload.allocation_warning) && (
-                  <div className="mt-3.5 pt-1.5 space-y-1.5">
+                  <div className="mt-2.5 pt-1.5 space-y-1.5">
                     {latestMetrics.workload.ideal_min != null && latestMetrics.workload.ideal_max != null && (
                       <div className="flex flex-wrap items-center justify-between text-xs gap-1">
                         <span className="text-muted-foreground font-medium">
@@ -1196,9 +1133,9 @@ interface DeveloperKpiCardProps {
   watermarkClassName: string;
   helpId: string;
   onHelpClick: (id: string) => void;
+  headerRight?: React.ReactNode;
   valueBadge?: React.ReactNode;
   warningTooltip?: string;
-  extraDescription?: React.ReactNode;
 }
 
 /**
@@ -1215,10 +1152,26 @@ function DeveloperKpiCard({
   watermarkClassName,
   helpId,
   onHelpClick,
+  headerRight,
   valueBadge,
   warningTooltip,
-  extraDescription,
 }: DeveloperKpiCardProps) {
+  let rightHeaderContent: React.ReactNode = headerRight;
+  if (!rightHeaderContent && label !== "Workload") {
+    rightHeaderContent = (
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          onHelpClick(helpId);
+        }}
+        className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
+        title="Learn more about this metric"
+      >
+        <HelpCircle size={15} />
+      </button>
+    );
+  }
+
   return (
     <Card className="relative flex h-full min-w-0 flex-col gap-2 sm:gap-3 overflow-hidden rounded-xl border-2 border-primary bg-card bg-none p-3.5 sm:p-4 lg:p-5 backdrop-blur-none transition-all duration-200 hover:ring-2 hover:ring-inset hover:ring-primary group">
       <div className={`pointer-events-none absolute -right-4 -top-4 z-0 transition-colors ${watermarkClassName}`}>
@@ -1233,18 +1186,7 @@ function DeveloperKpiCard({
             {label}
           </h3>
         </div>
-        {label !== "Workload" && (
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onHelpClick(helpId);
-            }}
-            className="shrink-0 cursor-pointer p-1 text-muted-foreground/50 transition-colors hover:text-primary focus:outline-none"
-            title="Learn more about this metric"
-          >
-            <HelpCircle size={15} />
-          </button>
-        )}
+        {rightHeaderContent}
       </div>
       <div className="relative z-10 flex flex-1 flex-col gap-2 sm:gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -1267,7 +1209,6 @@ function DeveloperKpiCard({
           <p className="break-words text-xs font-medium leading-relaxed text-primary">
             {description}
           </p>
-          {extraDescription}
         </div>
       </div>
     </Card>
@@ -1278,8 +1219,7 @@ interface EffortKpiCardProps {
   effort: DeveloperEffortResponse | null;
   loading: boolean;
   error: string | null;
-  isMultiSprintSelected: boolean;
-  sprintName: string | null;
+  contextLabel: string | null;
   onOpenTasks: () => void;
 }
 
@@ -1291,11 +1231,10 @@ function EffortKpiCard({
   effort,
   loading,
   error,
-  isMultiSprintSelected,
-  sprintName,
+  contextLabel,
   onOpenTasks,
 }: EffortKpiCardProps) {
-  const canOpen = Boolean(effort && !loading && !error && !isMultiSprintSelected);
+  const canOpen = Boolean(effort && !loading && !error);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!canOpen) {
@@ -1309,17 +1248,15 @@ function EffortKpiCard({
 
   let headline = "—";
   let footerText = "No effort data";
-  if (isMultiSprintSelected) {
-    footerText = "Select a single sprint";
-  } else if (loading) {
+  if (loading) {
     headline = "...";
     footerText = "Loading effort data...";
   } else if (error) {
     footerText = "Effort unavailable";
   } else if (effort) {
     headline = formatEffortHours(effort.actual_hours);
-    if (sprintName) {
-      footerText = `In ${sprintName} · View tasks`;
+    if (contextLabel) {
+      footerText = `${contextLabel} · View tasks`;
     } else {
       footerText = "Click to view tasks";
     }
@@ -1348,32 +1285,43 @@ function EffortKpiCard({
             Effort
           </h3>
         </div>
+        {!loading && !error && effort && (
+          <span
+            className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-bold ${getVarianceBadgeClass(effort.variance_percent)}`}
+          >
+            {formatEffortVariance(effort.variance_percent)} variance
+          </span>
+        )}
       </div>
       <div className="relative z-10 flex flex-1 flex-col gap-2 sm:gap-3">
-        <p className="break-words text-2xl font-black leading-none tracking-tight sm:text-3xl">
-          {headline}
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          <p className="break-words text-2xl font-black leading-none tracking-tight sm:text-3xl">
+            {headline}
+          </p>
 
-        {error && !loading && !isMultiSprintSelected && (
-          <p className="break-words text-xs font-medium text-destructive">{error}</p>
-        )}
+          {error && !loading && (
+            <p className="break-words text-xs font-medium text-destructive">{error}</p>
+          )}
 
-        {!loading && !error && !isMultiSprintSelected && effort && (
-          <div className="space-y-1 text-xs">
-            <p className="font-medium text-muted-foreground">
-              {formatEffortHours(effort.planned_hours)} planned
-            </p>
-            <p className="font-medium text-foreground">
-              {formatEffortHours(effort.actual_hours)} actual
-            </p>
-            <p className={`font-semibold ${getVarianceTextClass(effort.variance_percent)}`}>
-              {formatEffortVariance(effort.variance_percent)} variance
-            </p>
-            <p className="font-medium text-muted-foreground">
-              {formatMissingHoursLabel(effort.tasks_missing_hours)}
-            </p>
-          </div>
-        )}
+          {!loading && !error && effort && (
+            <div className="flex flex-col items-end text-right text-xs leading-tight">
+              <div className="flex items-center gap-1.5 whitespace-nowrap">
+                <span className="font-medium text-muted-foreground">
+                  {formatEffortHours(effort.planned_hours)} planned
+                </span>
+                <span className="text-muted-foreground/60" aria-hidden="true">
+                  ·
+                </span>
+                <span className="font-medium text-foreground">
+                  {formatEffortHours(effort.actual_hours)} actual
+                </span>
+              </div>
+              <span className="font-medium text-muted-foreground whitespace-nowrap">
+                {formatMissingHoursLabel(effort.tasks_missing_hours)}
+              </span>
+            </div>
+          )}
+        </div>
 
         <div className="mt-auto border-t border-border pt-2">
           <p className="break-words text-xs font-medium leading-relaxed text-primary">
@@ -1474,7 +1422,7 @@ function EffortTasksModal({ effort, sprintName, onClose }: EffortTasksModalProps
               {tasks.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-4 py-8 text-center text-muted-foreground italic">
-                    No tasks found for this sprint.
+                    No tasks found for this selection.
                   </td>
                 </tr>
               ) : (
@@ -1484,7 +1432,10 @@ function EffortTasksModal({ effort, sprintName, onClose }: EffortTasksModalProps
                       {task.title || "—"}
                     </td>
                     <td className="px-4 py-3 text-muted-foreground whitespace-nowrap">
-                      {task.project_name || "—"}
+                      <div>{task.project_name || "—"}</div>
+                      {task.sprint_name && (
+                        <div className="text-xs text-muted-foreground/80">{task.sprint_name}</div>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       {formatEffortHours(task.planned_hours)}
@@ -1552,6 +1503,20 @@ function formatMissingHoursLabel(count: number | null | undefined): string {
     return "1 task missing hours";
   }
   return `${count} tasks missing hours`;
+}
+
+/** Maps effort variance values to semantic theme badge classes. */
+function getVarianceBadgeClass(variance: number | null | undefined): string {
+  if (variance === null || variance === undefined || typeof variance !== "number" || !Number.isFinite(variance)) {
+    return "bg-muted text-muted-foreground border-border";
+  }
+  if (variance > 0) {
+    return "bg-warning/10 text-warning border-warning/20";
+  }
+  if (variance < 0) {
+    return "bg-emerald-500/10 text-emerald-500 border-emerald-500/20";
+  }
+  return "bg-muted text-foreground border-border";
 }
 
 /** Maps effort variance values to semantic theme colors. */
@@ -1804,4 +1769,63 @@ function formatSprintAverageValue(
     return `${rounded}${suffix}`;
   }
   return `${rounded.toFixed(1)}${suffix}`;
+}
+
+interface SnapshotMetricItem {
+  label: string;
+  value: string | number;
+}
+
+interface ScrollableTwoColumnMetricsProps {
+  leftItems: SnapshotMetricItem[];
+  rightItems: SnapshotMetricItem[];
+  ariaLabel: string;
+}
+
+/**
+ * Renders a two-column metric breakdown inside a horizontally scrollable container
+ * so full labels and values stay visible without truncation on small or narrow screens.
+ */
+function ScrollableTwoColumnMetrics({
+  leftItems,
+  rightItems,
+  ariaLabel,
+}: ScrollableTwoColumnMetricsProps) {
+  const columns = [leftItems, rightItems];
+
+  return (
+    <div
+      className="w-full overflow-x-auto overflow-y-hidden chart-scrollbar pb-2"
+      role="region"
+      aria-label={ariaLabel}
+      tabIndex={0}
+    >
+      <div className="grid grid-cols-2 w-full min-w-max">
+        {columns.map((items, columnIndex) => {
+          let columnClassName = "space-y-2.5 sm:space-y-3 pr-3 sm:pr-4";
+          if (columnIndex > 0) {
+            columnClassName = "space-y-2.5 sm:space-y-3 border-l border-blue-500/40 pl-3 sm:pl-4";
+          }
+
+          return (
+            <div key={columnIndex} className={columnClassName}>
+              {items.map(({ label, value }) => (
+                <div
+                  key={label}
+                  className="flex items-center justify-between gap-3 text-xs sm:text-sm whitespace-nowrap"
+                >
+                  <span className="text-muted-foreground font-medium">
+                    {label}
+                  </span>
+                  <span className="text-foreground font-black shrink-0 tabular-nums">
+                    {value}
+                  </span>
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 }

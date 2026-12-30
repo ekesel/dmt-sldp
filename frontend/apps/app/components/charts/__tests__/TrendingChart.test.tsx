@@ -369,6 +369,41 @@ describe("TrendingChart", () => {
     expect(container.querySelector('circle[fill="#a855f7"]')).toBeNull();
   });
 
+  it("uses brown instead of purple for the fourth project series", () => {
+    const projects: TrendProject[] = [
+      { id: 1, name: "Project Alpha" },
+      { id: 2, name: "Project Beta" },
+      { id: 3, name: "Project Gamma" },
+      { id: 4, name: "Project Delta" },
+    ];
+    const points: TrendPoint[] = [
+      {
+        label: "Sprint 1",
+        sprints: { "1": "A1", "2": "B1", "3": "G1", "4": "D1" },
+        story_points: { "1": 4, "2": 8, "3": 6, "4": 10 },
+      },
+    ];
+
+    const { container } = render(
+      <TrendingChart
+        projects={projects}
+        points={points}
+        valueKey="story_points"
+        type="line"
+        label="Story Points"
+      />,
+    );
+
+    const legend = screen.getByLabelText("Project legend");
+    const swatches = legend.querySelectorAll("span.rounded-full");
+    expect(swatches[0]).toHaveStyle({ backgroundColor: "rgb(14, 165, 233)" });
+    expect(swatches[1]).toHaveStyle({ backgroundColor: "rgb(249, 115, 22)" });
+    expect(swatches[2]).toHaveStyle({ backgroundColor: "rgb(34, 197, 94)" });
+    expect(swatches[3]).toHaveStyle({ backgroundColor: "rgb(139, 90, 43)" });
+    expect(container.querySelector('circle[fill="#8b5a2b"]')).not.toBeNull();
+    expect(container.querySelector('circle[fill="#a855f7"]')).toBeNull();
+  });
+
   it("shows only the directly hovered line's project data when hovering a multi-project line chart", () => {
     const projects: TrendProject[] = [
       { id: 1, name: "Licensing" },

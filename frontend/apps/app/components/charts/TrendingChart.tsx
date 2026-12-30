@@ -98,7 +98,7 @@ const PROJECT_COLORS = [
   "#0ea5e9",
   "#f97316",
   "#22c55e",
-  "#a855f7",
+  "#8b5a2b",
   "#ec4899",
   "#14b8a6",
   "#eab308",

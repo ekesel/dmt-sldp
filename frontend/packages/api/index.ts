@@ -703,6 +703,7 @@ export interface DeveloperEffortTask {
   id: number | string;
   title: string;
   project_name: string | null;
+  sprint_name?: string | null;
   planned_hours: number | null;
   actual_hours: number | null;
   variance_percent: number | null;
@@ -725,8 +726,26 @@ export const developers = {
     get<any>(`/developers/${id}/comparison/${buildQuery({ project_id: projectId, sprint_ids: sprintIds === 'all' ? 'all' : sprintIds?.join(',') })}`),
   getTrends: (id: string, projectId?: string | null, sprintIds?: number[] | 'all') =>
     get<any>(`/developers/${id}/trends/${buildQuery({ project_id: projectId, sprint_ids: sprintIds === 'all' ? 'all' : sprintIds?.join(',') })}`),
-  getEffort: (id: string, sprintId: number | string) =>
-    get<DeveloperEffortResponse>(`/developers/${id}/effort/${buildQuery({ sprint_id: sprintId })}`),
+  /** Fetches developer effort totals and per-task breakdown for the selected project/sprint scope. */
+  getEffort: (
+    id: string,
+    projectId?: string | number | null,
+    sprintIds?: number[] | 'all' | number | string,
+  ) => {
+    const queryParams: Record<string, string | number | null | undefined> = {
+      project_id: projectId,
+    };
+    if (Array.isArray(sprintIds)) {
+      if (sprintIds.length > 0) {
+        queryParams.sprint_ids = sprintIds.join(',');
+      }
+    } else if (sprintIds === 'all') {
+      queryParams.sprint_ids = 'all';
+    } else if (sprintIds !== undefined && sprintIds !== null && sprintIds !== '') {
+      queryParams.sprint_id = sprintIds;
+    }
+    return get<DeveloperEffortResponse>(`/developers/${id}/effort/${buildQuery(queryParams)}`);
+  },
 };
 
 export const compliance = {
