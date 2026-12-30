@@ -1221,6 +1221,41 @@ class DeveloperTrendsView(APIView):
 # AI GENERATED CODE END
 
 
+# AI GENERATED CODE START
+class DeveloperEffortView(APIView):
+    """
+    Effort card and its details: planned vs actual hours over the velocity card's sprints. All Projects, or a project
+    without a picked sprint: per-sprint average of the last 5 completed ones. ?project_id=&sprint_id=: that sprint.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, id):
+        from .analytics.effort import developer_effort
+        from .analytics.identity_resolver import get_inactive_user_emails_expanded
+        resolver = IdentityResolver()
+        resolver.load()
+        email = resolver.resolve(id)
+        inactive = get_inactive_user_emails_expanded(tenant=getattr(request.user, 'tenant', None))
+        if email in inactive or id in inactive:
+            return Response({"error": "Developer is inactive"}, status=403)
+
+        project_id = request.query_params.get('project_id')
+        if not project_id or project_id in ['null', 'undefined', 'all']:
+            project_id = None
+        elif not project_id.isdecimal():
+            return Response({"error": "Invalid project_id"}, status=400)
+        pick, error = _picked_sprints(request, project_id)
+        if project_id and not pick and not error:
+            sprint, error = _project_sprint(request.query_params.get('sprint_id'), project_id)
+            pick = [sprint] if sprint else None
+        if error:
+            return error
+        if not isinstance(pick, list):
+            pick = Sprint.objects.filter(id__in=_sprint_rows(email, project_id)[1])
+        return Response(developer_effort(email, pick, resolver))
+# AI GENERATED CODE END
+
+
 class DeveloperComparisonView(APIView):
     permission_classes = [IsAuthenticated]
 
