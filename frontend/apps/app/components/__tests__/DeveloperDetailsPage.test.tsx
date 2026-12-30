@@ -54,6 +54,7 @@ vi.mock("@dmt/api", () => ({
     getMetrics: vi.fn(),
     getComparison: vi.fn(),
     getTrends: vi.fn(),
+    getEffort: vi.fn(),
   },
   sprints: {
     list: vi.fn(),

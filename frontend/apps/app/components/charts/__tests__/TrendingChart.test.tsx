@@ -140,7 +140,7 @@ describe("TrendingChart", () => {
     expect(within(tooltip).getByText("95%")).toBeInTheDocument();
   });
 
-  it("shows sprint names for all active projects at the hovered point, including zero values", () => {
+  it("shows only the hovered project's sprint data, including zero values", () => {
     const projects: TrendProject[] = [
       { id: 1, name: "Project Alpha" },
       { id: 2, name: "Project Beta" },
@@ -165,12 +165,21 @@ describe("TrendingChart", () => {
       />,
     );
 
-    const tooltip = hoverChartAt(container, 400, 80);
+    // Hover near the bottom (0 SP line for Project Alpha)
+    const alphaTooltip = hoverChartAt(container, 400, 130);
+    expect(within(alphaTooltip).getByText("Project Alpha")).toBeInTheDocument();
+    expect(within(alphaTooltip).getByText(/Alpha Sprint 1/)).toBeInTheDocument();
+    expect(within(alphaTooltip).getByText("0")).toBeInTheDocument();
+    expect(within(alphaTooltip).queryByText("Project Beta")).not.toBeInTheDocument();
+    expect(within(alphaTooltip).queryByText(/Beta Sprint 4/)).not.toBeInTheDocument();
 
-    expect(within(tooltip).getByText(/Alpha Sprint 1/)).toBeInTheDocument();
-    expect(within(tooltip).getByText(/Beta Sprint 4/)).toBeInTheDocument();
-    expect(within(tooltip).getByText("0")).toBeInTheDocument();
-    expect(within(tooltip).getByText("7")).toBeInTheDocument();
+    // Hover near the top (7 SP line for Project Beta)
+    const betaTooltip = hoverChartAt(container, 400, 25);
+    expect(within(betaTooltip).getByText("Project Beta")).toBeInTheDocument();
+    expect(within(betaTooltip).getByText(/Beta Sprint 4/)).toBeInTheDocument();
+    expect(within(betaTooltip).getByText("7")).toBeInTheDocument();
+    expect(within(betaTooltip).queryByText("Project Alpha")).not.toBeInTheDocument();
+    expect(within(betaTooltip).queryByText(/Alpha Sprint 1/)).not.toBeInTheDocument();
   });
 
   it("does not crash when sprints or end_dates are omitted on a point", () => {
@@ -211,5 +220,197 @@ describe("TrendingChart", () => {
     );
 
     expect(screen.getByText("No recent sprints")).toBeInTheDocument();
+  });
+
+  it("renders a zero-based Story Points Y-axis scale with SP ticks even for high values", () => {
+    const projects: TrendProject[] = [{ id: 1, name: "Project Alpha" }];
+    const points: TrendPoint[] = [
+      {
+        label: "Sprint 1",
+        sprints: { "1": "Alpha Sprint 1" },
+        story_points: { "1": 12 },
+      },
+      {
+        label: "Sprint 2",
+        sprints: { "1": "Alpha Sprint 2" },
+        story_points: { "1": 16.2 },
+      },
+      {
+        label: "Sprint 3",
+        sprints: { "1": "Alpha Sprint 3" },
+        story_points: { "1": 17.2 },
+      },
+    ];
+
+    const { container } = render(
+      <TrendingChart
+        projects={projects}
+        points={points}
+        valueKey="story_points"
+        type="line"
+        valueSuffix=" SP"
+        label="Story Points"
+      />,
+    );
+
+    expect(screen.getByText("Y axis: Story Points (SP)")).toBeInTheDocument();
+    expect(screen.queryByText(/X axis:/i)).not.toBeInTheDocument();
+    expect(container.querySelector(".recharts-yAxis")).not.toBeNull();
+    expect(container.querySelector(".recharts-xAxis")).not.toBeNull();
+    expect(container.querySelector(".recharts-cartesian-grid")).not.toBeNull();
+
+    const xTickLabels = Array.from(
+      container.querySelectorAll(".recharts-xAxis .recharts-cartesian-axis-tick-value"),
+    ).map((node) => node.textContent?.trim());
+    expect(xTickLabels).toEqual(["Sprint 1", "Sprint 2", "Sprint 3"]);
+
+    const yTickLabels = Array.from(
+      container.querySelectorAll(".recharts-yAxis .recharts-cartesian-axis-tick-value"),
+    ).map((node) => node.textContent?.trim());
+
+    expect(yTickLabels).toEqual(["0 SP", "5 SP", "10 SP", "15 SP", "20 SP"]);
+  });
+
+  it("renders a clean 0-to-5 SP Y-axis scale when all story points are null or zero", () => {
+    const projects: TrendProject[] = [{ id: 1, name: "Project Alpha" }];
+    const points: TrendPoint[] = [
+      {
+        label: "Sprint 1",
+        sprints: { "1": "Alpha Sprint 1" },
+        story_points: { "1": null },
+      },
+      {
+        label: "Sprint 2",
+        sprints: { "1": "Alpha Sprint 2" },
+        story_points: { "1": 0 },
+      },
+    ];
+
+    const { container } = render(
+      <TrendingChart
+        projects={projects}
+        points={points}
+        valueKey="story_points"
+        type="line"
+        label="Story Points"
+      />,
+    );
+
+    const yTickLabels = Array.from(
+      container.querySelectorAll(".recharts-yAxis .recharts-cartesian-axis-tick-value"),
+    ).map((node) => node.textContent?.trim());
+
+    expect(yTickLabels).toEqual(["0 SP", "1 SP", "2 SP", "3 SP", "4 SP", "5 SP"]);
+  });
+
+  it("formats compliance Y-axis ticks with percentage signs", () => {
+    const projects: TrendProject[] = [{ id: 1, name: "Project Alpha" }];
+    const points: TrendPoint[] = [
+      {
+        label: "Sprint 1",
+        sprints: { "1": "Alpha Sprint 1" },
+        compliance: { "1": 88 },
+      },
+      {
+        label: "Sprint 2",
+        sprints: { "1": "Alpha Sprint 2" },
+        compliance: { "1": 95 },
+      },
+    ];
+
+    const { container } = render(
+      <TrendingChart
+        projects={projects}
+        points={points}
+        valueKey="compliance"
+        type="line"
+        valueSuffix="%"
+        label="Compliance"
+      />,
+    );
+
+    expect(screen.getByText("Y axis: Compliance (%)")).toBeInTheDocument();
+    const yTickLabels = Array.from(
+      container.querySelectorAll(".recharts-yAxis .recharts-cartesian-axis-tick-value"),
+    ).map((node) => node.textContent?.trim());
+
+    expect(yTickLabels.length).toBeGreaterThan(0);
+    expect(yTickLabels.every((tick) => tick?.endsWith("%"))).toBe(true);
+  });
+
+  it("uses orange instead of purple for the second project series", () => {
+    const projects: TrendProject[] = [
+      { id: 1, name: "Project Alpha" },
+      { id: 2, name: "Project Beta" },
+    ];
+    const points: TrendPoint[] = [
+      {
+        label: "Sprint 1",
+        sprints: { "1": "Alpha 1", "2": "Beta 1" },
+        story_points: { "1": 4, "2": 8 },
+      },
+    ];
+
+    const { container } = render(
+      <TrendingChart
+        projects={projects}
+        points={points}
+        valueKey="story_points"
+        type="line"
+        label="Story Points"
+      />,
+    );
+
+    const legend = screen.getByLabelText("Project legend");
+    const swatches = legend.querySelectorAll("span.rounded-full");
+    expect(swatches[0]).toHaveStyle({ backgroundColor: "rgb(14, 165, 233)" });
+    expect(swatches[1]).toHaveStyle({ backgroundColor: "rgb(249, 115, 22)" });
+    expect(container.querySelector('circle[fill="#f97316"]')).not.toBeNull();
+    expect(container.querySelector('circle[fill="#a855f7"]')).toBeNull();
+  });
+
+  it("shows only the directly hovered line's project data when hovering a multi-project line chart", () => {
+    const projects: TrendProject[] = [
+      { id: 1, name: "Licensing" },
+      { id: 2, name: "Shared Assessment" },
+    ];
+    const points: TrendPoint[] = [
+      {
+        label: "2nd last sprint",
+        sprints: { "1": "Sprint 4", "2": "SM Sprint 25" },
+        end_dates: { "1": "2026-10-22", "2": "2026-12-01" },
+        story_points: { "1": 0, "2": 4.3 },
+      },
+      {
+        label: "Latest sprint",
+        sprints: { "1": "Sprint 5", "2": "SM Sprint 26" },
+        end_dates: { "1": "2026-11-05", "2": "2026-12-15" },
+        story_points: { "1": 0, "2": 8 },
+      },
+    ];
+
+    const { container } = render(
+      <TrendingChart
+        projects={projects}
+        points={points}
+        valueKey="story_points"
+        type="line"
+        valueSuffix=" SP"
+        label="Story Points"
+      />,
+    );
+
+    const tooltip = hoverChartAt(container, 200, 75);
+    const orangeDot = container.querySelector('circle[fill="#f97316"]');
+    expect(orangeDot).not.toBeNull();
+    expect(container.querySelector("circle title")).toBeNull();
+    expect(container.querySelector(".recharts-tooltip-cursor")).toBeNull();
+    fireEvent.mouseEnter(orangeDot!);
+
+    expect(within(tooltip).getByText("Shared Assessment")).toBeInTheDocument();
+    expect(within(tooltip).getByText(/SM Sprint 25/)).toBeInTheDocument();
+    expect(within(tooltip).getByText("4.3 SP")).toBeInTheDocument();
+    expect(within(tooltip).queryByText("Licensing")).not.toBeInTheDocument();
+    expect(within(tooltip).queryByText(/Sprint 4/)).not.toBeInTheDocument();
   });
 });
