@@ -2,10 +2,10 @@
  * @vitest-environment jsdom
  */
 import React from "react";
-import { render, screen, waitFor, cleanup, within } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import DeveloperDetailsPage from "../../app/(dashboard)/metrics/[id]/page";
-import { developers, Developer } from "@dmt/api";
+import { developers, sprints, Developer } from "@dmt/api";
 
 interface MockParams {
   id: string;
@@ -53,6 +53,9 @@ vi.mock("@dmt/api", () => ({
     getComparison: vi.fn(),
     getTrends: vi.fn(),
     getEffort: vi.fn(),
+  },
+  sprints: {
+    list: vi.fn(),
   },
 }));
 
@@ -104,6 +107,10 @@ describe("DeveloperDetailsPage Sprint Snapshot and Workload scroll cards", () =>
       compliance: { you: 40, team_avg: 50 },
     });
     vi.mocked(developers.getTrends).mockResolvedValue({ projects: [], points: [] });
+    vi.mocked(sprints.list).mockResolvedValue([
+      { id: 35, name: "Sprint 35", start_date: "2026-12-01", end_date: "2026-12-14", status: "active" },
+      { id: 34, name: "Sprint 34", start_date: "2026-11-15", end_date: "2026-11-29", status: "closed" },
+    ]);
     vi.mocked(developers.getEffort).mockResolvedValue({
       planned_hours: 40,
       actual_hours: 38,
@@ -169,5 +176,91 @@ describe("DeveloperDetailsPage Sprint Snapshot and Workload scroll cards", () =>
     const workloadCard = workloadRegion.closest(".bg-blue-600\\/10") as HTMLElement;
     const workloadHeader = within(workloadCard).getByRole("heading", { name: "Workload" }).parentElement;
     expect(workloadHeader).toHaveClass("flex-wrap");
+  });
+
+  it("displays 0 instead of hyphen in KPI cards when metrics data is unavailable", async () => {
+    vi.mocked(developers.getMetrics).mockResolvedValue([
+      {
+        is_summary: true,
+        sprint_name: "All Projects (Current)",
+        story_points_completed: null,
+        ai_usage_percent: null,
+        dmt_compliance_rate: null,
+        defects_attributed: null,
+        workload: null,
+      },
+    ]);
+
+    render(<DeveloperDetailsPage params={makeParamsPromise("dev@example.com")} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Compliance" })).toBeInTheDocument();
+    });
+
+    const getCardByHeading = (title: string): HTMLElement => {
+      const heading = screen.getByRole("heading", { name: title });
+      let current: HTMLElement | null = heading.parentElement;
+      while (current && !current.className.includes("bg-card")) {
+        current = current.parentElement;
+      }
+      if (!current) {
+        throw new Error(`Could not find ${title} KPI card`);
+      }
+      return current;
+    };
+
+    const complianceCard = getCardByHeading("Compliance");
+    expect(within(complianceCard).getByText("0%")).toBeInTheDocument();
+    expect(within(complianceCard).queryByText("-")).not.toBeInTheDocument();
+
+    const workloadCard = getCardByHeading("Workload");
+    expect(within(workloadCard).getByText("0")).toBeInTheDocument();
+    expect(within(workloadCard).queryByText("-")).not.toBeInTheDocument();
+
+    expect(within(getCardByHeading("Velocity")).getByText("0")).toBeInTheDocument();
+    expect(within(getCardByHeading("AI Usage")).getByText("0%")).toBeInTheDocument();
+    expect(within(getCardByHeading("Bugs")).getByText("0")).toBeInTheDocument();
+  });
+
+  it("changes Performance Trends badge from Last to Average in selected sprints when specific sprints are selected", async () => {
+    vi.mocked(developers.getTrends).mockResolvedValue({
+      projects: [{ id: 1, name: "Shared Assessment" }],
+      points: [
+        { label: "S1" },
+        { label: "S2" },
+        { label: "S3" },
+        { label: "S4" },
+        { label: "S5" },
+      ],
+    });
+
+    render(<DeveloperDetailsPage params={makeParamsPromise("dev@example.com")} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Last 5 Sprints")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /All Projects Combined/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Shared Assessment/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /All Sprints/i })).toBeInTheDocument();
+      expect(screen.getByText("Last 5 Sprints")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /All Sprints/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Sprint 34/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Average in 1 Selected Sprint")).toBeInTheDocument();
+      expect(screen.queryByText(/^Last /i)).not.toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Sprint 35/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Average in 2 Selected Sprints")).toBeInTheDocument();
+      expect(screen.queryByText(/^Last /i)).not.toBeInTheDocument();
+    });
   });
 });

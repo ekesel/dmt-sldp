@@ -3,6 +3,7 @@
 import React from 'react';
 import { X, ExternalLink, Calendar, CheckCircle, XCircle, AlertCircle } from 'lucide-react';
 import { Badge } from '../UIComponents';
+import { getMaskedApiToken } from '../../lib/maskToken';
 
 interface IntegrationDetailsModalProps {
     isOpen: boolean;
@@ -21,7 +22,7 @@ export const IntegrationDetailsModal: React.FC<IntegrationDetailsModalProps> = (
     const statusColor = integration.is_active ? 'text-success' : 'text-muted-foreground';
 
     return (
-        <div 
+        <div
             className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm"
             role="dialog"
             aria-modal="true"
@@ -44,8 +45,8 @@ export const IntegrationDetailsModal: React.FC<IntegrationDetailsModalProps> = (
                             </p>
                         </div>
                     </div>
-                    <button 
-                        onClick={onClose} 
+                    <button
+                        onClick={onClose}
                         aria-label="Close"
                         className="text-muted-foreground hover:text-foreground transition"
                     >
@@ -103,6 +104,15 @@ export const IntegrationDetailsModal: React.FC<IntegrationDetailsModalProps> = (
                                 </p>
                             </div>
                         )}
+
+                        <div>
+                            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-1">
+                                API Token
+                            </label>
+                            <p className="text-sm text-foreground font-mono bg-muted px-2 py-1 rounded inline-block">
+                                {getMaskedApiToken(integration)}
+                            </p>
+                        </div>
 
                         <div>
                             <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider block mb-1">

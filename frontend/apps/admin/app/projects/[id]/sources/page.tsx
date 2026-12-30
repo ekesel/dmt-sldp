@@ -10,6 +10,7 @@ import SyncProgressModal from '../../../components/sources/SyncProgressModal';
 import PRAnalysisProgressModal from '../../../components/sources/PRAnalysisProgressModal';
 import { sources as sourcesApi, Source as ApiSource } from '@dmt/api';
 import { toast } from 'react-hot-toast';
+import { getMaskedApiToken } from '../../../lib/maskToken';
 
 interface Source {
     id: number;
@@ -18,6 +19,8 @@ interface Source {
     last_sync_status: string;
     last_sync_at: string | null;
     tenant_id?: string | number;
+    masked_api_key?: string | null;
+    config_json?: Record<string, unknown> | null;
 }
 
 export default function SourceConfigPage() {
@@ -206,6 +209,12 @@ export default function SourceConfigPage() {
                                     </div>
 
                                     <div className="flex flex-wrap items-center gap-8">
+                                        <div className="text-center">
+                                            <p className="text-muted-foreground text-xs uppercase tracking-wider mb-1">API Token</p>
+                                            <p className="text-foreground font-mono text-xs bg-muted/60 px-2.5 py-1 rounded border border-border inline-block">
+                                                {getMaskedApiToken(s as unknown as Record<string, unknown>)}
+                                            </p>
+                                        </div>
                                         <div className="text-center">
                                             <p className="text-muted-foreground text-xs uppercase tracking-wider mb-1">Status</p>
                                             {s.last_sync_status === 'in_progress' ? (

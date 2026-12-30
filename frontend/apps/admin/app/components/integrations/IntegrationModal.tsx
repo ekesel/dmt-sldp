@@ -5,6 +5,7 @@ import { X, Loader2, CheckCircle, AlertTriangle } from 'lucide-react';
 import { integrations } from '@dmt/api';
 import { toast } from 'react-hot-toast';
 import { PasswordInput } from '@dmt/ui';
+import { getMaskedApiToken } from '../../lib/maskToken';
 
 interface IntegrationModalProps {
     isOpen: boolean;
@@ -25,6 +26,7 @@ export const IntegrationModal: React.FC<IntegrationModalProps> = ({
     const [fetching, setFetching] = useState(false);
     const [testing, setTesting] = useState(false);
     const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
+    const [maskedApiKey, setMaskedApiKey] = useState<string | null>(null);
 
     const [formData, setFormData] = useState({
         name: '',
@@ -48,6 +50,7 @@ export const IntegrationModal: React.FC<IntegrationModalProps> = ({
                 workspace_id: '',
                 is_active: true
             });
+            setMaskedApiKey(null);
             setTestResult(null);
         }
     }, [isOpen, mode, integrationId]);
@@ -55,6 +58,7 @@ export const IntegrationModal: React.FC<IntegrationModalProps> = ({
     const fetchIntegration = async () => {
         if (!integrationId) return;
         setFetching(true);
+        setMaskedApiKey(null);
         try {
             const data = await integrations.get(integrationId);
             setFormData({
@@ -65,6 +69,7 @@ export const IntegrationModal: React.FC<IntegrationModalProps> = ({
                 workspace_id: (data.workspace_id as string) || '',
                 is_active: data.is_active !== undefined ? !!data.is_active : true
             });
+            setMaskedApiKey(getMaskedApiToken(data));
         } catch (error) {
             toast.error('Failed to load integration details');
             onClose();
@@ -142,6 +147,14 @@ export const IntegrationModal: React.FC<IntegrationModalProps> = ({
     };
 
     if (!isOpen) return null;
+
+    let apiKeyPlaceholder = 'Enter API Key';
+    let apiKeyInputClassName = 'bg-muted/50 px-3 py-2';
+    if (mode === 'edit') {
+        const displayMask = maskedApiKey || getMaskedApiToken();
+        apiKeyPlaceholder = displayMask;
+        apiKeyInputClassName = 'bg-muted/50 px-3 py-2 font-mono placeholder:tracking-widest placeholder:text-foreground/70';
+    }
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm">
@@ -230,17 +243,32 @@ export const IntegrationModal: React.FC<IntegrationModalProps> = ({
                             </div>
 
                             <div>
-                                <label className="block text-sm font-medium text-foreground mb-1">
-                                    API Key / Token {mode === 'create' && <span className="text-destructive">*</span>}
-                                </label>
+                                <div className="flex items-center justify-between gap-2 mb-1">
+                                    <label className="block text-sm font-medium text-foreground">
+                                        API Key / Token {mode === 'create' && <span className="text-destructive">*</span>}
+                                    </label>
+                                    {mode === 'edit' && (
+                                        <span
+                                            data-testid="integration-masked-token"
+                                            className="font-mono text-xs px-2 py-0.5 rounded border border-border bg-muted text-foreground"
+                                        >
+                                            {maskedApiKey || getMaskedApiToken()}
+                                        </span>
+                                    )}
+                                </div>
                                 <PasswordInput
                                     name="api_key"
                                     required={mode === 'create'} // Required only on create
                                     value={formData.api_key}
                                     onChange={handleChange}
-                                    className="bg-muted/50 px-3 py-2"
-                                    placeholder={mode === 'edit' ? 'Leave blank to keep current' : 'Enter API Key'}
+                                    className={apiKeyInputClassName}
+                                    placeholder={apiKeyPlaceholder}
                                 />
+                                {mode === 'edit' && (
+                                    <p className="text-xs text-muted-foreground mt-1">
+                                        Leave blank to keep current token unchanged.
+                                    </p>
+                                )}
                             </div>
 
                             <div>
