@@ -106,7 +106,7 @@ const PROJECT_COLORS = [
 
 /**
  * Draws one chronological series per project from the developer trends response
- * and displays each project's sprint name, end date, and metric value on hover.
+ * and displays each project's sprint name and metric value on hover.
  */
 export const TrendingChart: React.FC<TrendingChartProps> = ({
   projects,
@@ -503,7 +503,7 @@ function getStoryPointsYAxisScale(
   return { domain: [0, top], ticks };
 }
 
-/** Custom tooltip displaying only the hovered project's sprint name, end date, and metric value. */
+/** Custom tooltip displaying only the hovered project's sprint name and metric value. */
 function TrendingChartTooltip({
   active,
   payload,
@@ -551,7 +551,6 @@ function TrendingChartTooltip({
   const project = projects.find((candidate) => String(candidate.id) === key);
   const point = resolveTrendPoint(selectedItem.payload, xLabel, points) || fallbackPoint;
   const sprintName = getPointSprintName(point, key, project) || point?.label || xLabel;
-  const endDate = getPointEndDate(point, key, project);
 
   return (
     <div className="bg-popover border border-border p-3 rounded-lg shadow-xl text-xs">
@@ -562,7 +561,6 @@ function TrendingChartTooltip({
           <span className="text-muted-foreground font-normal">Sprint: </span>
           {sprintName || "Sprint unavailable"}
         </p>
-        <p className="text-muted-foreground">{endDate || "End date unavailable"}</p>
         <p>
           {metricLabel || valueKey}:{" "}
           <span className="text-foreground font-bold">
@@ -748,28 +746,6 @@ function extractSprintText(value: unknown): string | null {
     if (typeof candidate === "string") {
       const trimmed = candidate.trim();
       return trimmed ? trimmed : null;
-    }
-  }
-  return null;
-}
-
-/** Safely retrieves the sprint end date string for a project on the given point. */
-function getPointEndDate(
-  point: TrendPoint | undefined,
-  projectKey: string,
-  project: TrendProject | undefined,
-): string | null {
-  if (!point?.end_dates) {
-    return null;
-  }
-  const byId = point.end_dates[projectKey];
-  if (typeof byId === "string" && byId.trim()) {
-    return byId.trim();
-  }
-  if (project?.name) {
-    const byName = point.end_dates[project.name];
-    if (typeof byName === "string" && byName.trim()) {
-      return byName.trim();
     }
   }
   return null;
