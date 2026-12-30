@@ -18,7 +18,8 @@ Each tool's estimate and planned dates are read from the raw payload the connect
 (hours, IST calendar days): effort_fields() is used by the connectors and the backfill command alike.
   ClickUp: time_estimate / time_spent in ms, start_date / due_date as ms timestamps.
   Jira:    timeoriginalestimate / timespent in seconds, duedate and the mapped Start date as 'YYYY-MM-DD'.
-  ADO:     Scheduling.OriginalEstimate / CompletedWork in hours, Scheduling.StartDate / TargetDate (or DueDate) as ISO.
+  ADO:     Scheduling.OriginalEstimate / CompletedWork in hours, Scheduling.StartDate / TargetDate (or DueDate, or
+           FinishDate: the one the teams fill in, as a plan, before the work is done) as ISO.
 """
 import logging
 from collections import defaultdict
@@ -109,7 +110,8 @@ def effort_fields(source_type: str, raw: Dict[str, Any], config: Optional[Dict[s
         result['time_spent_hours'] = _hours(fields.get('Microsoft.VSTS.Scheduling.CompletedWork'), 1)
         result['planned_start_date'] = _date_from_iso(fields.get('Microsoft.VSTS.Scheduling.StartDate'))
         result['planned_end_date'] = _date_from_iso(
-            fields.get('Microsoft.VSTS.Scheduling.TargetDate') or fields.get('Microsoft.VSTS.Scheduling.DueDate'))
+            fields.get('Microsoft.VSTS.Scheduling.TargetDate') or fields.get('Microsoft.VSTS.Scheduling.DueDate')
+            or fields.get('Microsoft.VSTS.Scheduling.FinishDate'))
 
     return result
 

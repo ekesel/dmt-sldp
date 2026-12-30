@@ -13,7 +13,7 @@ from data.views import (
 )
 from django.conf.urls.static import static
 # AI GENERATED CODE START
-from data.views import DeveloperTrendsView
+from data.views import DeveloperEffortView, DeveloperTrendsView
 # AI GENERATED CODE END
 from data.sprint_comparison_views import SprintComparisonView
 from data.company_baseline_views import CompanyBaselineView
@@ -83,6 +83,7 @@ urlpatterns = [
     path('api/developers/<str:id>/metrics/', DeveloperMetricsView.as_view(), name='developer_metrics'),
     # AI GENERATED CODE START
     path('api/developers/<str:id>/trends/', DeveloperTrendsView.as_view(), name='developer_trends'),
+    path('api/developers/<str:id>/effort/', DeveloperEffortView.as_view(), name='developer_effort'),
     # AI GENERATED CODE END
     path('api/developers/<str:id>/comparison/', DeveloperComparisonView.as_view(), name='developer_comparison'),
     path('api/me/metrics/', DeveloperMetricsView.as_view(), name='my_metrics'), # Needs filtering logic adjustment in view if used

@@ -79,6 +79,11 @@ class AdoEffortTests(SimpleTestCase):
         raw = {'fields': {'Microsoft.VSTS.Scheduling.DueDate': '2026-01-04T18:30:00Z'}}
         self.assertEqual(effort_fields('azure_boards', raw)['planned_end_date'], date(2026, 1, 5))
 
+    def test_finish_date_is_the_planned_end(self):
+        raw = {'fields': {'Microsoft.VSTS.Scheduling.StartDate': '2026-01-05T00:00:00Z',
+                          'Microsoft.VSTS.Scheduling.FinishDate': '2026-01-07T00:00:00Z'}}
+        self.assertEqual(effort_fields('azure_devops', raw)['planned_end_date'], date(2026, 1, 7))
+
     def test_unknown_source_type(self):
         self.assertEqual(set(effort_fields('github', {'fields': {}}).values()), {None})
 
