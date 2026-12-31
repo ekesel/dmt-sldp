@@ -95,7 +95,8 @@ describe("TrendingChart", () => {
     expect(tooltip).toHaveStyle({ visibility: "visible" });
     expect(within(tooltip).getByText("Project Alpha")).toBeInTheDocument();
     expect(within(tooltip).getByText(/Alpha Sprint 11/)).toBeInTheDocument();
-    expect(within(tooltip).getByText("2026-12-15")).toBeInTheDocument();
+    expect(within(tooltip).queryByText("2026-12-15")).not.toBeInTheDocument();
+    expect(within(tooltip).queryByText(/End date unavailable/)).not.toBeInTheDocument();
     expect(within(tooltip).getByText("13")).toBeInTheDocument();
   });
 

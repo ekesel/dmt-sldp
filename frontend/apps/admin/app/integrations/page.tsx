@@ -10,6 +10,7 @@ import { integrations } from '@dmt/api';
 import { toast } from 'react-hot-toast';
 import { IntegrationModal } from '../components/integrations/IntegrationModal';
 import { IntegrationDetailsModal } from '../components/integrations/IntegrationDetailsModal';
+import { getMaskedApiToken } from '../lib/maskToken';
 
 export default function IntegrationsPage() {
     const [integrationList, setIntegrationList] = useState<any[]>([]);
@@ -127,6 +128,7 @@ export default function IntegrationsPage() {
                                 <tr>
                                     <th className="px-6 py-4 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Name</th>
                                     <th className="px-6 py-4 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Type</th>
+                                    <th className="px-6 py-4 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">API Token</th>
                                     <th className="px-6 py-4 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Status</th>
                                     <th className="px-6 py-4 text-left text-xs font-semibold text-muted-foreground uppercase tracking-wider">Last Sync</th>
                                     <th className="px-6 py-4 text-right text-xs font-semibold text-muted-foreground uppercase tracking-wider">Actions</th>
@@ -139,6 +141,7 @@ export default function IntegrationsPage() {
                                         <tr key={i}>
                                             <td className="px-6 py-4"><div className="h-4 w-32 bg-muted rounded animate-pulse" /></td>
                                             <td className="px-6 py-4"><div className="h-4 w-24 bg-muted rounded animate-pulse" /></td>
+                                            <td className="px-6 py-4"><div className="h-4 w-28 bg-muted rounded animate-pulse" /></td>
                                             <td className="px-6 py-4"><div className="h-4 w-16 bg-muted rounded animate-pulse" /></td>
                                             <td className="px-6 py-4"><div className="h-4 w-28 bg-muted rounded animate-pulse" /></td>
                                             <td className="px-6 py-4"><div className="h-4 w-8 ml-auto bg-muted rounded animate-pulse" /></td>
@@ -146,7 +149,7 @@ export default function IntegrationsPage() {
                                     ))
                                 ) : filteredIntegrations.length === 0 ? (
                                     <tr>
-                                        <td colSpan={5} className="px-6 py-12 text-center text-muted-foreground">
+                                        <td colSpan={6} className="px-6 py-12 text-center text-muted-foreground">
                                             No integrations found. Click "New Integration" to get started.
                                         </td>
                                     </tr>
@@ -158,6 +161,9 @@ export default function IntegrationsPage() {
                                             </td>
                                             <td className="px-6 py-4 capitalize text-foreground">
                                                 {integration.source_type?.replace('_', ' ')}
+                                            </td>
+                                            <td className="px-6 py-4 text-xs font-mono text-muted-foreground">
+                                                {getMaskedApiToken(integration)}
                                             </td>
                                             <td className="px-6 py-4">
                                                 <Badge

@@ -79,22 +79,34 @@ export const Modal: React.FC<{
     title: string;
     description?: string;
     children: React.ReactNode;
-}> = ({ isOpen, onClose, title, description, children }) => {
+    className?: string;
+    headerClassName?: string;
+    bodyClassName?: string;
+}> = ({
+    isOpen,
+    onClose,
+    title,
+    description,
+    children,
+    className = '',
+    headerClassName = '',
+    bodyClassName = '',
+}) => {
     if (!isOpen) return null;
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-sm">
-            <div className="bg-popover border border-border rounded-2xl w-full max-w-md overflow-hidden shadow-2xl animate-in fade-in zoom-in duration-200">
-                <div className="flex items-center justify-between p-6 border-b border-border">
+            <div className={`bg-popover border border-border rounded-2xl w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden shadow-2xl animate-in fade-in zoom-in duration-200 ${className}`}>
+                <div className={`flex items-center justify-between p-6 border-b border-border shrink-0 ${headerClassName}`}>
                     <div>
-                        <h2 className="text-xl font-bold text-foreground">{title}</h2>
-                        {description && <p className="text-sm text-muted-foreground mt-1">{description}</p>}
+                        <h2 className="text-lg font-bold text-foreground">{title}</h2>
+                        {description && <p className="text-xs text-muted-foreground mt-0.5">{description}</p>}
                     </div>
-                    <button onClick={onClose} className="p-2 hover:bg-accent rounded-lg transition text-muted-foreground hover:text-foreground">
-                        <X size={20} />
+                    <button onClick={onClose} className="p-1.5 hover:bg-accent rounded-lg transition text-muted-foreground hover:text-foreground">
+                        <X size={18} />
                     </button>
                 </div>
-                <div className="p-6">
+                <div className={`p-6 overflow-y-auto ${bodyClassName}`}>
                     {children}
                 </div>
             </div>

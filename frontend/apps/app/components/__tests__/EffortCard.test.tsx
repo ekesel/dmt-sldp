@@ -287,4 +287,22 @@ describe("DeveloperDetailsPage Effort KPI card", () => {
       expect(kpiGrid).not.toHaveClass("xl:grid-cols-6");
     });
   });
+
+  it("displays 0% variance instead of a hyphen when variance_percent is null", async () => {
+    vi.mocked(developers.getEffort).mockResolvedValue({
+      planned_hours: 0,
+      actual_hours: 0,
+      variance_percent: null,
+      tasks_missing_hours: 0,
+      tasks: [],
+    });
+
+    render(<DeveloperDetailsPage params={makeParamsPromise("dev@example.com")} />);
+
+    await waitFor(() => {
+      const card = getEffortKpiCard();
+      expect(within(card).getByText("0% variance")).toBeInTheDocument();
+      expect(within(card).queryByText("— variance")).not.toBeInTheDocument();
+    });
+  });
 });

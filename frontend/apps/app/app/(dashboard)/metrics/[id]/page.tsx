@@ -331,6 +331,18 @@ export default function DeveloperDetailsPage({
     activeProjectsCountLabel = `Avg (${activeProjectSprintGroups.length} Projects)`;
   }
 
+  let complianceValue = "0%";
+  if (typeof latestMetrics.dmt_compliance_rate === "number" && Number.isFinite(latestMetrics.dmt_compliance_rate)) {
+    complianceValue = `${latestMetrics.dmt_compliance_rate.toFixed(0)}%`;
+  }
+
+  let performanceTrendsBadgeLabel = `Last ${trendPoints.length} Sprints`;
+  if (selectedProjectId !== "all" && selectedSprintIds.length === 1) {
+    performanceTrendsBadgeLabel = "Average in 1 Selected Sprint";
+  } else if (selectedProjectId !== "all" && selectedSprintIds.length > 1) {
+    performanceTrendsBadgeLabel = `Average in ${selectedSprintIds.length} Selected Sprints`;
+  }
+
   let workloadHeaderRight: React.ReactNode;
   if (
     latestMetrics.workload?.ideal_min != null &&
@@ -536,7 +548,7 @@ export default function DeveloperDetailsPage({
             description={
               selectedProjectId === "all"
                 ? "Average across last 5 completed sprints"
-                : `Points in ${comparison?.sprint_name || "latest sprint"}`
+                : `Average in ${comparison?.sprint_name || "latest sprint"}`
             }
             icon={<TrendingUp size={16} className="sm:w-5 sm:h-5" />}
             watermarkIcon={<TrendingUp size={120} strokeWidth={3} />}
@@ -564,7 +576,7 @@ export default function DeveloperDetailsPage({
 
           <DeveloperKpiCard
             label="Compliance"
-            value={latestMetrics.dmt_compliance_rate == null ? "-" : `${latestMetrics.dmt_compliance_rate.toFixed(0)}%`}
+            value={complianceValue}
             description="Standard adherence score"
             icon={<CheckCircle2 size={16} className="sm:w-5 sm:h-5" />}
             watermarkIcon={<ShieldCheck size={120} strokeWidth={3} />}
@@ -592,7 +604,7 @@ export default function DeveloperDetailsPage({
 
           <DeveloperKpiCard
             label="Workload"
-            value={latestMetrics.workload == null ? "-" : latestMetrics.workload.total ?? 0}
+            value={latestMetrics.workload?.total ?? 0}
             description={
               selectedProjectId === "all"
                 ? "Items across last 5 completed sprints"
@@ -636,7 +648,7 @@ export default function DeveloperDetailsPage({
                 <Activity className="text-primary shrink-0 w-5 h-5 sm:w-6 sm:h-6" />
                 <span>Performance Trends</span>
                 <span className="px-2.5 sm:px-3 py-0.5 sm:py-1 bg-accent text-accent-foreground text-[10px] font-black uppercase rounded-full border border-border shrink-0">
-                  Last {trendPoints.length} Sprints
+                  {performanceTrendsBadgeLabel}
                 </span>
               </h2>
             </div>
@@ -1289,7 +1301,7 @@ function EffortKpiCard({
           <span
             className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-bold ${getVarianceBadgeClass(effort.variance_percent)}`}
           >
-            {formatEffortVariance(effort.variance_percent)} variance
+            {formatEffortVariance(effort.variance_percent, "0%")} variance
           </span>
         )}
       </div>
@@ -1392,7 +1404,7 @@ function EffortTasksModal({ effort, sprintName, onClose }: EffortTasksModalProps
                 {formatEffortHours(effort.actual_hours)} actual
               </span>
               <span className={`font-semibold ${getVarianceTextClass(effort.variance_percent)}`}>
-                {formatEffortVariance(effort.variance_percent)} variance
+                {formatEffortVariance(effort.variance_percent, "0%")} variance
               </span>
               <span>{formatMissingHoursLabel(effort.tasks_missing_hours)}</span>
             </div>
@@ -1477,10 +1489,13 @@ function formatEffortHours(value: number | null | undefined): string {
   return `${formatted} h`;
 }
 
-/** Formats signed variance percentages (e.g. "+12.5%", "-10%"), or "—" when null. */
-function formatEffortVariance(value: number | null | undefined): string {
+/** Formats signed variance percentages (e.g. "+12.5%", "-10%"), returning fallback when null. */
+function formatEffortVariance(
+  value: number | null | undefined,
+  fallback: string = "—",
+): string {
   if (value === null || value === undefined || typeof value !== "number" || !Number.isFinite(value)) {
-    return "—";
+    return fallback;
   }
   let rounded: number;
   if (Number.isInteger(value)) {
